@@ -1,0 +1,11 @@
+# Sırlar: gerçek ayarlar repoya girmez, yalnızca .env.example girer
+.env
+
+# Python sanal ortamı ve önbellekleri
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Simülasyon çıktıları (büyük dosyalar; yalnızca özet CSV commit'lenir)
+results/
