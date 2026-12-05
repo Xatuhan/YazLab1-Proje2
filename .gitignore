@@ -7,5 +7,9 @@ venv/
 __pycache__/
 *.pyc
 
+# Yalnızca bu bilgisayara özel ayarlar (ör. antivirüs kök sertifikası), repoya girmez
+docker-compose.override.yml
+certs/
+
 # Simülasyon çıktıları (büyük dosyalar; yalnızca özet CSV commit'lenir)
 results/
