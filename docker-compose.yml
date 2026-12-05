@@ -64,3 +64,50 @@ services:
         done
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list
     restart: "no"
+
+  # Analitik / zaman serisi deposu. infra/clickhouse/*.sql ilk açılışta (boş veride) çalışır.
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.8.55.16
+    hostname: clickhouse
+    ports:
+      # HTTP arayüzü: analiz betiği ve elle sorgu için, yalnızca bu bilgisayardan.
+      # Native port (9000) dışarı açılmaz; Grafana ona Docker ağı içinden bağlanır.
+      - "127.0.0.1:${CLICKHOUSE_HTTP_PORT:?.env eksik}:8123"
+    environment:
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:?.env eksik}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:?.env eksik}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?.env eksik}
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      - ./infra/clickhouse:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "clickhouse-client --user \"$$CLICKHOUSE_USER\" --password \"$$CLICKHOUSE_PASSWORD\" --query 'SELECT 1'"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+
+  # Dashboard. Veri kaynağı ve dashboard klasörü dosyayla tanımlı (dashboards/provisioning/).
+  grafana:
+    image: grafana/grafana:13.3.2
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:?.env eksik}:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:?.env eksik}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?.env eksik}
+      # Eklenti Grafana açılmadan önce (senkron) kurulur; sürüm sabit.
+      GF_PLUGINS_PREINSTALL_SYNC: grafana-clickhouse-datasource@4.25.0
+      # Veri kaynağı dosyası bu değişkenleri okur
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./dashboards/provisioning:/etc/grafana/provisioning:ro
+      - ./dashboards:/etc/grafana/dashboards:ro
+
+volumes:
+  clickhouse-data:
+  grafana-data:
