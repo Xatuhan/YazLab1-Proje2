@@ -1,0 +1,9 @@
+# dashboards/ klasöründeki *.json dosyaları açılışta yüklenir.
+apiVersion: 1
+
+providers:
+  - name: trafik
+    type: file
+    disableDeletion: true
+    options:
+      path: /etc/grafana/dashboards

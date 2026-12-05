@@ -1,0 +1,17 @@
+# ClickHouse veri kaynağı: Grafana açılışta bu dosyadan kurar (elle ayar gerekmez).
+# $CLICKHOUSE_* değerleri konteynerin ortam değişkenlerinden (.env) gelir.
+apiVersion: 1
+
+datasources:
+  - name: ClickHouse
+    uid: clickhouse
+    type: grafana-clickhouse-datasource
+    isDefault: true
+    jsonData:
+      host: clickhouse
+      port: 9000
+      protocol: native
+      username: $CLICKHOUSE_USER
+      defaultDatabase: $CLICKHOUSE_DB
+    secureJsonData:
+      password: $CLICKHOUSE_PASSWORD
