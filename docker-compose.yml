@@ -8,6 +8,9 @@ services:
   kafka:
     image: apache/kafka:4.3.2
     hostname: kafka
+    # Sınır: Java yığını 1 GB'a sabit; konteyner bilgisayarın tamamını tüketemez
+    mem_limit: 1536m
+    cpus: 1
     ports:
       # Yalnızca bu bilgisayardan erişim (A'nın yerel üreticisi için); ağa açık değil.
       - "127.0.0.1:${KAFKA_EXTERNAL_PORT:?.env eksik}:9094"
@@ -36,9 +39,13 @@ services:
       KAFKA_LOG_DIRS: /tmp/kraft-combined-logs
     healthcheck:
       test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:9092 > /dev/null 2>&1"]
-      interval: 5s
+      # Kontrol her seferinde bir Java süreci açar (~3 sn, 1 çekirdek). Açılışta 5 sn'de bir,
+      # sonra 60 sn'de bir çalışır; 5 sn'de bir sürekli çalışınca boşta ~1,5 çekirdek harcıyordu.
+      start_period: 60s
+      start_interval: 5s
+      interval: 60s
       timeout: 10s
-      retries: 20
+      retries: 3
 
   # Tek seferlik: sözleşmedeki 4 topic'i .env'deki adlarla oluşturur, sonra kapanır.
   kafka-init:
@@ -69,6 +76,9 @@ services:
   clickhouse:
     image: clickhouse/clickhouse-server:26.8.55.16
     hostname: clickhouse
+    # Sınır: ClickHouse bellek kullanımını bu sınıra göre ayarlar
+    mem_limit: 2g
+    cpus: 2
     ports:
       # HTTP arayüzü: analiz betiği ve elle sorgu için, yalnızca bu bilgisayardan.
       # Native port (9000) dışarı açılmaz; Grafana ona Docker ağı içinden bağlanır.
@@ -82,13 +92,18 @@ services:
       - ./infra/clickhouse:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "clickhouse-client --user \"$$CLICKHOUSE_USER\" --password \"$$CLICKHOUSE_PASSWORD\" --query 'SELECT 1'"]
-      interval: 5s
+      # Açılışta 5 sn'de bir, sonra 60 sn'de bir (boşta gereksiz işlemci kullanmasın)
+      start_period: 60s
+      start_interval: 5s
+      interval: 60s
       timeout: 10s
-      retries: 20
+      retries: 3
 
   # Dashboard. Veri kaynağı ve dashboard klasörü dosyayla tanımlı (dashboards/provisioning/).
   grafana:
     image: grafana/grafana:13.3.2
+    mem_limit: 512m
+    cpus: 1
     depends_on:
       clickhouse:
         condition: service_healthy
@@ -99,6 +114,10 @@ services:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?.env eksik}
       # Eklenti Grafana açılmadan önce (senkron) kurulur; sürüm sabit.
       GF_PLUGINS_PREINSTALL_SYNC: grafana-clickhouse-datasource@4.25.0
+      # Dışarıya kullanım istatistiği gönderme ve güncelleme kontrolü kapalı
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
       # Veri kaynağı dosyası bu değişkenleri okur
       CLICKHOUSE_DB: ${CLICKHOUSE_DB}
       CLICKHOUSE_USER: ${CLICKHOUSE_USER}
@@ -111,6 +130,9 @@ services:
   # Spark Structured Streaming: traffic.raw'ı okur, kavşak göstergelerini hesaplar. Karar vermez.
   spark:
     image: apache/spark:4.3.0-scala2.13-java17-python3-ubuntu
+    # Sınır: 2 çekirdek, 2 GB (aşağıdaki local[2] ile uyumlu)
+    mem_limit: 2g
+    cpus: 2
     depends_on:
       kafka-init:
         condition: service_completed_successfully
@@ -125,7 +147,7 @@ services:
     command:
       - /opt/spark/bin/spark-submit
       - --master
-      - local[*]
+      - local[2]
       # Kafka bağlayıcısı Spark'la aynı sürümde (4.3.0, Scala 2.13)
       - --packages
       - org.apache.spark:spark-sql-kafka-0-10_2.13:4.3.0
