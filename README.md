@@ -23,12 +23,105 @@ adaptif kontrol aynı senaryolarda karşılaştırılır.
 
 ## Kurulum
 
-Hazırlanıyor.
+Gereksinimler: Docker Desktop (WSL 2) ve Git.
+
+```powershell
+git clone https://github.com/Xatuhan/YazLab1-Proje2.git
+cd YazLab1-Proje2
+Copy-Item .env.example .env
+```
+
+`.env` repoya girmez. İçindeki örnek şifreleri (`CLICKHOUSE_PASSWORD`, `GRAFANA_ADMIN_PASSWORD`) değiştirin.
+Kafka adresi, topic adları, portlar ve şifreler yalnızca bu dosyadan okunur; topic adları
+[docs/sozlesme.md](docs/sozlesme.md) ile aynı olmalıdır.
 
 ## Çalıştırma
 
-Hazırlanıyor.
+```powershell
+docker compose up -d      # tüm servisleri başlatır
+docker compose ps         # durum
+docker compose stop       # durdurur (veriler korunur)
+```
+
+| Servis | Görev | Bilgisayardan erişim |
+|---|---|---|
+| `kafka` | Tek düğümlü Kafka (KRaft) | `localhost:9094` (konteynerler arası `kafka:9092`) |
+| `kafka-init` | 4 topic'i `.env`'deki adlarla oluşturur, sonra kapanır | — |
+| `clickhouse` | Zaman serisi deposu | `http://localhost:8123` |
+| `grafana` | Dashboard | `http://localhost:3000` (kullanıcı ve şifre `.env`'de) |
+| `spark` | Structured Streaming işi (`streaming/stream.py`) | — |
+
+Tüm portlar yalnızca `127.0.0.1`'e açılır; ağdaki başka bilgisayarlar erişemez. Her servisin
+bellek ve işlemci sınırı `docker-compose.yml` içindedir.
+
+### Kafka'yı konsoldan denemek
+
+Bir pencerede tüketici:
+
+```powershell
+docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:9092 --topic traffic.raw --from-beginning
+```
+
+Diğer pencerede üretici (her satır bir mesaj; çıkış Ctrl+C):
+
+```powershell
+docker compose exec kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:9092 --topic traffic.raw
+```
+
+Örnek veri dosyasını tek seferde göndermek ve Spark'ın okuduğunu görmek (18 satır):
+
+```powershell
+cmd /c "docker compose exec -T kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:9092 --topic traffic.raw < docs\ornek_raw.jsonl"
+docker compose logs spark --tail 40
+```
+
+Dosya `cmd` yönlendirmesiyle bayt bayt gönderilir. `Get-Content ... |` kullanmayın: Windows PowerShell 5.1
+ilk satırın başına görünmez bir BOM (`EF BB BF`) ekler, o satır geçersiz JSON olur ve Spark onu atar.
+
+Topic listesi:
+
+```powershell
+docker compose exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list
+```
 
 ## Deneyler
 
 Hazırlanıyor.
+
+## Sık karşılaşılan sorunlar
+
+**`.env eksik` hatası:** `.env` dosyası yok. `Copy-Item .env.example .env` çalıştırın.
+
+**Grafana açılmıyor ya da Spark paket indiremiyor, günlükte `x509: certificate signed by unknown authority`
+veya `PKIX path building failed`:** HTTPS trafiğini araya girerek inceleyen bir antivirüs (ör. Norton
+Web Shield) kendi kök sertifikasını kullanıyor; konteynerler bu sertifikayı tanımıyor. TLS doğrulamasını
+kapatmayın. Bunun yerine antivirüsün kök sertifikasını yalnızca bu bilgisayarda konteynerlere tanıtın:
+
+1. Kök sertifikayı Windows'tan PEM olarak dışa aktarın: `certs/antivirus-root.crt`
+   (`certmgr.msc` > Güvenilen Kök Sertifika Yetkilileri > sertifika > Tüm Görevler > Dışarı Aktar >
+   "Base-64 kodlanmış X.509").
+2. Spark (Java) için sertifika deposu oluşturun:
+
+   ```powershell
+   docker run --rm --entrypoint sh -v "${PWD}/certs:/certs" apache/spark:4.3.0-scala2.13-java17-python3-ubuntu -c 'cp $JAVA_HOME/lib/security/cacerts /certs/truststore.jks && keytool -importcert -noprompt -alias antivirus-root -file /certs/antivirus-root.crt -keystore /certs/truststore.jks -storepass changeit'
+   ```
+
+3. Repo kökünde `docker-compose.override.yml` oluşturun (Compose bunu kendiliğinden birleştirir):
+
+   ```yaml
+   services:
+     grafana:
+       environment:
+         SSL_CERT_DIR: /etc/ssl/certs:/etc/ssl/extra-certs
+       volumes:
+         - ./certs:/etc/ssl/extra-certs:ro
+     spark:
+       environment:
+         JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/extra-certs/truststore.jks -Djavax.net.ssl.trustStorePassword=changeit
+       volumes:
+         - ./certs:/etc/ssl/extra-certs:ro
+   ```
+
+`certs/` ve `docker-compose.override.yml` `.gitignore`'dadır; repoya girmez, başka bilgisayarı etkilemez.
+`changeit`, Java sertifika deposunun herkesçe bilinen varsayılan şifresidir; depoda yalnızca açık
+sertifikalar bulunur.
