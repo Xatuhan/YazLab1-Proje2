@@ -1,0 +1,66 @@
+# Tüm servisler: docker compose up -d
+# Ayarlar .env dosyasından okunur (.env.example kopyalanarak oluşturulur).
+name: yazlab-trafik
+
+services:
+  # Tek düğümlü Kafka, KRaft modu (ayrı Zookeeper yok).
+  # Temel: apache/kafka resmi örneği, docker/examples/.../single-node/plaintext
+  kafka:
+    image: apache/kafka:4.3.2
+    hostname: kafka
+    ports:
+      # Yalnızca bu bilgisayardan erişim (A'nın yerel üreticisi için); ağa açık değil.
+      - "127.0.0.1:${KAFKA_EXTERNAL_PORT:?.env eksik}:9094"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      # INTERNAL: konteynerler arası (kafka:9092)
+      # EXTERNAL: bilgisayardan (localhost:9094)
+      # CONTROLLER: Kafka'nın kendi iç yönetimi, dışarı açılmaz
+      KAFKA_LISTENERS: INTERNAL://:9092,EXTERNAL://:9094,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:${KAFKA_EXTERNAL_PORT}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      CLUSTER_ID: 4L6g3nShT-eMCtK--X86sw
+      # Tek düğümde iç topic'lerin çoğaltma sayısı 1 olmalı
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      # Topic'ler yalnızca kafka-init ile oluşur; yanlış yazılmış ad sessizce topic açmaz
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /tmp/kraft-combined-logs
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:9092 > /dev/null 2>&1"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+
+  # Tek seferlik: sözleşmedeki 4 topic'i .env'deki adlarla oluşturur, sonra kapanır.
+  kafka-init:
+    image: apache/kafka:4.3.2
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      PARTITIONS: ${KAFKA_PARTITIONS:?.env eksik}
+      TOPICS: >-
+        ${TOPIC_TRAFFIC_RAW:?.env eksik}
+        ${TOPIC_TRAFFIC_METRICS:?.env eksik}
+        ${TOPIC_SIGNAL_COMMANDS:?.env eksik}
+        ${TOPIC_SIGNAL_EVENTS:?.env eksik}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        for t in $$TOPICS; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 \
+            --create --if-not-exists --topic "$$t" \
+            --partitions "$$PARTITIONS" --replication-factor 1
+        done
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list
+    restart: "no"
