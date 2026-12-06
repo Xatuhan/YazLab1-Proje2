@@ -36,7 +36,10 @@ services:
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       # Topic'ler yalnızca kafka-init ile oluşur; yanlış yazılmış ad sessizce topic açmaz
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
-      KAFKA_LOG_DIRS: /tmp/kraft-combined-logs
+      # Kalıcı: Spark checkpoint'iyle birlikte saklanır; biri silinip öbürü kalırsa ofsetler uyuşmaz
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - kafka-data:/var/lib/kafka/data
     healthcheck:
       test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:9092 > /dev/null 2>&1"]
       # Kontrol her seferinde bir Java süreci açar (~3 sn, 1 çekirdek). Açılışta 5 sn'de bir,
@@ -171,6 +174,7 @@ services:
       - /opt/app/stream.py
 
 volumes:
+  kafka-data:
   clickhouse-data:
   grafana-data:
   spark-work:
