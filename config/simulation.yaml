@@ -9,4 +9,7 @@ traffic_demand:
   random_seed: 42
 telemetry:
   raw_sample_interval_seconds: 1 # B's example has 60 raw records per 60-second window.
+  occupancy_scale: fraction_0_to_1 # Measured: 5.0 m / 21.89 m = 0.2284 in SUMO 1.29.
 # The metrics window duration stays in .env, as specified by the A/B agreement.
+
+
