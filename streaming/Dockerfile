@@ -17,4 +17,7 @@ RUN --mount=type=secret,id=extra_ca,required=false \
     pip install --no-cache-dir --require-hashes --only-binary=:all: -r /tmp/requirements.txt; \
     rm -f /tmp/ca.pem /tmp/requirements.txt
 
+# Checkpoint volume'unun bağlanacağı klasör; boş volume sahipliği buradan alır (spark yazabilsin)
+RUN mkdir -p /opt/spark/checkpoint && chown spark:spark /opt/spark/checkpoint
+
 USER spark

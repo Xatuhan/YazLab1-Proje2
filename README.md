@@ -101,6 +101,33 @@ Her pencere tam bir kez yazılır. Koşular arka arkaya çalışsa da (`sim_time
 birbirini etkilemez. Kapanmış bir pencereye sonradan gelen kayıt atılır. Neden Spark'ın hazır
 `window()` + `withWatermark()` ikilisinin kullanılmadığı `streaming/windowing.py` başında yazılıdır.
 
+Sonuçlar `traffic.metrics` topic'ine pencere başına bir JSON mesajı olarak yazılır; mesaj anahtarı
+`junction_id`'dir. Bir pencere, kavşağın en yeni kaydı pencere sonunu gecikme payı kadar geçince yazılır
+(varsayılanlarla 60 + 5 simülasyon saniyesi, üstüne en çok bir tetik aralığı). İzlemek için:
+
+```powershell
+docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:9092 --topic traffic.metrics --from-beginning --formatter-property print.key=true
+```
+
+Spark okuduğu yeri ve açık pencereleri `spark-checkpoint` volume'unda saklar. Yeniden başlatılınca
+kaldığı yerden devam eder; pencereler kaybolmaz ve iki kez yazılmaz. Kafka verisi de `kafka-data`
+volume'unda kalıcıdır. İkisi birlikte tutulur: biri silinip öbürü kalırsa Spark'ın sakladığı konum
+Kafka'daki veriyle uyuşmaz.
+
+Boştayken maliyet: koşu sonunu yakalamak için Spark veri yokken de her `METRICS_TRIGGER_SECONDS`'ta
+boş bir parti çalıştırır (2 sn'de ~%30 tek çekirdek). Çalışmadığınız zamanlarda `docker compose stop`
+kullanın.
+
+### Akışı sıfırlamak
+
+Kafka'daki mesajları ve Spark'ın konumunu birlikte siler; ClickHouse ve Grafana verisine dokunmaz:
+
+```powershell
+docker compose rm -sf kafka kafka-init spark
+docker volume rm yazlab-trafik_kafka-data yazlab-trafik_spark-checkpoint
+docker compose up -d
+```
+
 ## Testler
 
 Pencere hesabının testleri Spark konteynerinde çalışır (yaklaşık 1 dakika):
@@ -111,7 +138,8 @@ docker compose run --rm --no-deps -v "${PWD}/docs:/opt/docs:ro" spark /opt/spark
 
 Testler örnek dosyanın (`docs/ornek_raw.jsonl`) pencerelerini elle hesaplanmış değerlerle karşılaştırır.
 Ayrıca şunları denetler: art arda iki koşu, geç kayıt, bozuk kayıt, koşu sonunda son pencerenin
-yazılması ve hiçbir pencerenin iki kez yazılmaması.
+yazılması, hiçbir pencerenin iki kez yazılmaması ve `traffic.metrics` mesajının sözleşmedeki alan, sıra
+ve tiplere uyması.
 
 ## Deneyler
 

@@ -95,6 +95,25 @@ class SparkStreamTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.spark.stop()
 
+    def test_kafka_mesaj_bicimi(self):
+        """traffic.metrics mesajı sözleşmedeki alanları, sırayı ve tipleri taşıyor (docs/sozlesme.md)."""
+        from stream import to_kafka_messages
+        from windowing import METRICS_SCHEMA
+
+        contract = ["run_id", "junction_id", "window_start", "window_end", "avg_queue",
+                    "avg_waiting", "avg_speed", "avg_occupancy", "record_count", "min_produced_at"]
+        df = self.spark.createDataFrame(
+            [("s2_adaptive_1", "K1", 600.0, 660.0, 6.2, 39.1, 4.1, 19.8, 60, 1765000000123)],
+            METRICS_SCHEMA)
+        (msg,) = to_kafka_messages(df).collect()
+        self.assertEqual(msg.key, "K1")
+        body = json.loads(msg.value)
+        self.assertEqual(list(body), contract)
+        self.assertEqual(body["window_start"], 600.0)
+        self.assertIsInstance(body["avg_queue"], float)
+        self.assertIsInstance(body["record_count"], int)
+        self.assertEqual(body["min_produced_at"], 1765000000123)   # ms, kesinlik kaybı yok
+
     def test_iki_kosu_ve_kosu_sonu(self):
         from stream import parse_records
         from windowing import window_metrics
@@ -157,8 +176,14 @@ class SparkStreamTest(unittest.TestCase):
                 time.sleep(1)
             time.sleep(idle_s + 2)       # fazladan (çift) yazım olmadığını görmek için bekle
             out = self.spark.sql("select * from m").collect()
-            q.stop()
         finally:
+            for active in self.spark.streams.active:
+                active.stop()
+            # Durdurulan sorgunun görevleri bitmeden checkpoint silinirse Spark yazma hatası loglar
+            tracker = self.spark.sparkContext.statusTracker()
+            end = time.time() + 30
+            while tracker.getActiveJobsIds() and time.time() < end:
+                time.sleep(0.2)
             shutil.rmtree(tmp, ignore_errors=True)
 
         got = {}

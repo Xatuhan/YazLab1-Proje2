@@ -145,6 +145,9 @@ services:
     environment:
       KAFKA_BOOTSTRAP: kafka:9092
       TOPIC_TRAFFIC_RAW: ${TOPIC_TRAFFIC_RAW:?.env eksik}
+      TOPIC_TRAFFIC_METRICS: ${TOPIC_TRAFFIC_METRICS:?.env eksik}
+      # Okunan ofsetler ve (koşu, kavşak) durumları; yeniden başlatınca kaldığı yerden devam eder
+      SPARK_CHECKPOINT_DIR: /opt/spark/checkpoint/metrics
       SPARK_STARTING_OFFSETS: ${SPARK_STARTING_OFFSETS:?.env eksik}
       METRICS_WINDOW_SECONDS: ${METRICS_WINDOW_SECONDS:?.env eksik}
       METRICS_LATENESS_SECONDS: ${METRICS_LATENESS_SECONDS:?.env eksik}
@@ -152,8 +155,10 @@ services:
       METRICS_TRIGGER_SECONDS: ${METRICS_TRIGGER_SECONDS:?.env eksik}
     volumes:
       - ./streaming:/opt/app:ro
-      # İndirilen paketler (.ivy2) ve ileride checkpoint burada kalır; klasörün sahibi spark kullanıcısı
+      # İndirilen paketler (.ivy2); klasörün sahibi spark kullanıcısı
       - spark-work:/opt/spark/work-dir
+      # Checkpoint ayrı volume'da: akışı sıfırlarken paket önbelleği silinmez (README > Akışı sıfırlamak)
+      - spark-checkpoint:/opt/spark/checkpoint
     command:
       - /opt/spark/bin/spark-submit
       - --master
@@ -178,3 +183,4 @@ volumes:
   clickhouse-data:
   grafana-data:
   spark-work:
+  spark-checkpoint:
