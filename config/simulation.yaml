@@ -9,7 +9,9 @@ traffic_demand:
   random_seed: 42
 telemetry:
   raw_sample_interval_seconds: 1 # B's example has 60 raw records per 60-second window.
-  occupancy_scale: fraction_0_to_1 # Measured: 5.0 m / 21.89 m = 0.2284 in SUMO 1.29.
+  occupancy:
+    raw_scale: fraction_0_to_1 # SUMO 1.29 probe: 5.0 m / 21.89 m = 0.2284.
+    published_scale: percent_0_to_100
+    junction_aggregation: lane_length_weighted_mean
+    aggregation_formula: "100 * sum(raw_lane_occupancy * lane_length_m) / sum(lane_length_m)"
 # The metrics window duration stays in .env, as specified by the A/B agreement.
-
-
