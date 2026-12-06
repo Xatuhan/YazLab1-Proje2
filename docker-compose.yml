@@ -129,7 +129,10 @@ services:
 
   # Spark Structured Streaming: traffic.raw'ı okur, kavşak göstergelerini hesaplar. Karar vermez.
   spark:
-    image: apache/spark:4.3.0-scala2.13-java17-python3-ubuntu
+    # apache/spark:4.3.0 + sabit sürümlü pandas/pyarrow (streaming/Dockerfile). İlk açılışta derlenir.
+    build:
+      context: ./streaming
+    image: yazlab-trafik/spark:4.3.0-pandas2.3.3
     # Sınır: 2 çekirdek, 2 GB (aşağıdaki local[2] ile uyumlu)
     mem_limit: 2g
     cpus: 2

@@ -1,0 +1,13 @@
+# Spark imajına eklenen paketler (streaming/Dockerfile).
+# Neden: pencere göstergeleri koşu ve kavşak başına durum tutar (applyInPandasWithState);
+# bu API pandas ve pyarrow ister. Spark 4.3 alt sınırları: pandas >= 2.2 (< 3), pyarrow >= 18,
+# numpy >= 1.23.2. İmajdaki Python 3.10.
+# Sürümler sabit, her paket sha256 ile kilitli (x86_64 ve aarch64 tekerlekleri);
+# pip hash tutmayan bir dosyayı kurmaz. Her paket tek satırda.
+numpy==2.2.6 --hash=sha256:efd28d4e9cd7d7a8d39074a4d44c63eda73401580c5c76acda2ce969e0a38e83 --hash=sha256:fc7b73d02efb0e18c000e9ad8b83480dfcd5dfd11065997ed4c6747470ae8915
+pandas==2.3.3 --hash=sha256:5caf26f64126b6c7aec964f74266f435afef1c1b13da3b0636c7518a1fa3e2b1 --hash=sha256:dd7478f1463441ae4ca7308a70e90b33470fa593429f9d4c578dd00d1fa78838
+pyarrow==25.0.1 --hash=sha256:a4d6d5e9a3d1879a97c08ded0c797579b7965eafd0f0c26c30b45ccc06db939b --hash=sha256:bddd0c4f7630c2a3ddf6347c1bdaa79d97bcf6bd445f9e60c816b7d77c85a5ae
+python-dateutil==3.0.0 --hash=sha256:3c79630202e4152c6add678446984236efe4f57e84d8e892aab0637bab82e9fd
+pytz==2026.6 --hash=sha256:7fed3fee8fd6bd4a2b7b75a8d56021d0624127bf69bd5691f115db929ac570b3
+six==1.17.0 --hash=sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274
+tzdata==2026.6 --hash=sha256:0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec

@@ -49,7 +49,7 @@ docker compose stop       # durdurur (veriler korunur)
 | `kafka-init` | 4 topic'i `.env`'deki adlarla oluşturur, sonra kapanır | — |
 | `clickhouse` | Zaman serisi deposu | `http://localhost:8123` |
 | `grafana` | Dashboard | `http://localhost:3000` (kullanıcı ve şifre `.env`'de) |
-| `spark` | Structured Streaming işi (`streaming/stream.py`) | — |
+| `spark` | Structured Streaming işi (`streaming/stream.py`); imaj ilk açılışta `streaming/Dockerfile`'dan derlenir | — |
 
 Tüm portlar yalnızca `127.0.0.1`'e açılır; ağdaki başka bilgisayarlar erişemez. Her servisin
 bellek ve işlemci sınırı `docker-compose.yml` içindedir.
@@ -93,7 +93,7 @@ Hazırlanıyor.
 **`.env eksik` hatası:** `.env` dosyası yok. `Copy-Item .env.example .env` çalıştırın.
 
 **Grafana açılmıyor ya da Spark paket indiremiyor, günlükte `x509: certificate signed by unknown authority`
-veya `PKIX path building failed`:** HTTPS trafiğini araya girerek inceleyen bir antivirüs (ör. Norton
+veya `PKIX path building failed`, Spark imajı derlenirken pip `CERTIFICATE_VERIFY_FAILED`:** HTTPS trafiğini araya girerek inceleyen bir antivirüs (ör. Norton
 Web Shield) kendi kök sertifikasını kullanıyor; konteynerler bu sertifikayı tanımıyor. TLS doğrulamasını
 kapatmayın. Bunun yerine antivirüsün kök sertifikasını yalnızca bu bilgisayarda konteynerlere tanıtın:
 
@@ -116,11 +116,21 @@ kapatmayın. Bunun yerine antivirüsün kök sertifikasını yalnızca bu bilgis
        volumes:
          - ./certs:/etc/ssl/extra-certs:ro
      spark:
+       build:
+         secrets:
+           - extra_ca
        environment:
          JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/extra-certs/truststore.jks -Djavax.net.ssl.trustStorePassword=changeit
        volumes:
          - ./certs:/etc/ssl/extra-certs:ro
+   secrets:
+     extra_ca:
+       file: ./certs/antivirus-root.crt
    ```
+
+   `extra_ca`, Spark imajı derlenirken pip'in paket indirmesi içindir (`streaming/Dockerfile`).
+   Sertifika yalnızca derleme anında kullanılır, imaja yazılmaz. İmaj daha önce sertifikasız
+   derlenmeye çalışıldıysa `docker compose build spark` ile yeniden derleyin.
 
 `certs/` ve `docker-compose.override.yml` `.gitignore`'dadır; repoya girmez, başka bilgisayarı etkilemez.
 `changeit`, Java sertifika deposunun herkesçe bilinen varsayılan şifresidir; depoda yalnızca açık
