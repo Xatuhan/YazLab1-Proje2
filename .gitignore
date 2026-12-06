@@ -1,3 +1,7 @@
 .venv/
 __pycache__/
 results/
+simulation/pendik_osm/edgeData.xml
+simulation/pendik_osm/osm_project.stats.xml
+simulation/pendik_osm/osm_project.tripinfos.xml
+simulation/pendik_osm/osm.passenger.rou.xml
