@@ -84,6 +84,35 @@ Topic listesi:
 docker compose exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list
 ```
 
+### Pencere göstergeleri
+
+Spark, `traffic.raw`'daki kayıtları koşu ve kavşak başına simülasyon saatine (`sim_time`) göre
+pencerelere ayırır. Her pencere için ortalama kuyruk, bekleme, hız ve doluluk ile kayıt sayısını ve
+en erken `produced_at` değerini hesaplar. Ayarlar `.env`'dedir:
+
+| Ayar | Anlamı |
+|---|---|
+| `METRICS_WINDOW_SECONDS` | Pencere süresi, simülasyon saniyesi |
+| `METRICS_LATENESS_SECONDS` | Geç kayıt payı: kavşağın en yeni kaydı pencere sonunu bu kadar geçince pencere yazılır |
+| `METRICS_IDLE_TIMEOUT_SECONDS` | Koşu sonu: bu kadar gerçek saniye kayıt gelmezse açık pencereler yazılır |
+| `METRICS_TRIGGER_SECONDS` | Spark'ın yeni veriyi ve koşu sonunu kontrol aralığı |
+
+Her pencere tam bir kez yazılır. Koşular arka arkaya çalışsa da (`sim_time` her koşuda 0'dan başlar)
+birbirini etkilemez. Kapanmış bir pencereye sonradan gelen kayıt atılır. Neden Spark'ın hazır
+`window()` + `withWatermark()` ikilisinin kullanılmadığı `streaming/windowing.py` başında yazılıdır.
+
+## Testler
+
+Pencere hesabının testleri Spark konteynerinde çalışır (yaklaşık 1 dakika):
+
+```powershell
+docker compose run --rm --no-deps -v "${PWD}/docs:/opt/docs:ro" spark /opt/spark/bin/spark-submit --master "local[2]" --py-files /opt/app/windowing.py,/opt/app/stream.py /opt/app/tests/test_windowing.py
+```
+
+Testler örnek dosyanın (`docs/ornek_raw.jsonl`) pencerelerini elle hesaplanmış değerlerle karşılaştırır.
+Ayrıca şunları denetler: art arda iki koşu, geç kayıt, bozuk kayıt, koşu sonunda son pencerenin
+yazılması ve hiçbir pencerenin iki kez yazılmaması.
+
 ## Deneyler
 
 Hazırlanıyor.
