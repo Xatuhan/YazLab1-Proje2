@@ -1,0 +1,59 @@
+schema_version: 1
+network_file: simulation/pendik_osm/osm_project.net.xml.gz
+junctions:
+  K1:
+    name: "Künye Sokak - Sahil Bulvarı"
+    position:
+      latitude: 40.8578
+      longitude: 29.2739
+    tls_id: "cluster_13158426526_13158426543_1842915369_2229990893"
+    sumo_junction_ids:
+      - "cluster_13158426526_13158426543_1842915369_2229990893"
+    incoming_lanes:
+      - "-213268566#1_0" # Künye Sokak
+      - "173490327#1_0" # Sahil Bulvarı
+      - "173490327#1_1"
+      - "173490327#1_2"
+      - "860709474#5_0" # Sahil Bulvarı
+      - "860709474#5_1"
+
+  K2:
+    name: "Bekçi Sokak - Sahil Bulvarı"
+    position:
+      latitude: 40.8566
+      longitude: 29.2768
+    tls_id: "cluster_13158426525_13158426532_13158426556_1842915393_#1more"
+    sumo_junction_ids:
+      - "cluster_13158426525_13158426532_13158426556_1842915393_#1more"
+    incoming_lanes:
+      - "173490327#4_0" # Sahil Bulvarı
+      - "173490327#4_1"
+      - "213268474#1_0" # Bekçi Sokak
+      - "860709474#2_0" # Sahil Bulvarı
+      - "860709474#2_1"
+
+  K3:
+    name: "İstasyon Caddesi / servis erişimi - Sahil Bulvarı"
+    position:
+      latitude: 40.8563
+      longitude: 29.2801
+    tls_id: "joinedS_13158426553_cluster_13158426529_13158426538_1842915337_2229990796_#1more"
+    sumo_junction_ids:
+      - "13158426553"
+      - "cluster_13158426529_13158426538_1842915337_2229990796_#1more"
+    incoming_lanes:
+      - "-213268518#1_0" # OSM'de servis/driveway olarak etiketli kol
+      - "227709810#2_0" # Sahil Bulvarı
+      - "227709810#2_1"
+      - "880759187#1_0" # Sahil Bulvarı
+      - "880759187#1_1"
+    excluded_internal_lanes:
+      - "227709810#3_0"
+      - "227709810#3_1"
+    outgoing_only_edges:
+      - edge_id: "860709475"
+        street: "İstasyon Caddesi"
+    notes:
+      - "K3 sinyal grubu iki SUMO düğümünü birleştiriyor; tls_id ikisi için ortaktır."
+      - "227709810#3 iki sinyal düğümü arasındaki 0.20 m bağlantı; kuyruk sayımında iç bağlantı olarak dışarıda bırakıldı."
+      - "Kuzey/güney kol yönleri ve K3 servis erişimi SUMO GUI'de ayrıca görsel kontrol edilmeli."
