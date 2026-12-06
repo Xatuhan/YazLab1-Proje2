@@ -1,0 +1,12 @@
+# Shared baseline values for the scenario runner.
+# The runner and SUMO config will be wired to this file in the scenario setup step.
+simulation:
+  begin_seconds: 0
+  duration_seconds: 1800
+  step_length_seconds: 1
+  random_seed: 42
+traffic_demand:
+  random_seed: 42
+telemetry:
+  raw_sample_interval_seconds: 1 # B's example has 60 raw records per 60-second window.
+# The metrics window duration stays in .env, as specified by the A/B agreement.
