@@ -47,7 +47,8 @@ docker compose stop       # durdurur (veriler korunur)
 |---|---|---|
 | `kafka` | Tek düğümlü Kafka (KRaft) | `localhost:9094` (konteynerler arası `kafka:9092`) |
 | `kafka-init` | 4 topic'i `.env`'deki adlarla oluşturur, sonra kapanır | — |
-| `clickhouse` | Zaman serisi deposu | `http://localhost:8123` |
+| `clickhouse` | Zaman serisi deposu; Kafka'daki `traffic.raw`, `traffic.metrics` ve `signal.events`'i kendisi okur | `http://localhost:8123` |
+| `clickhouse-init` | Tabloları `infra/clickhouse/schema/*.sql`'den kurar, sonra kapanır | — |
 | `grafana` | Dashboard | `http://localhost:3000` (kullanıcı ve şifre `.env`'de) |
 | `spark` | Structured Streaming işi (`streaming/stream.py`); imaj ilk açılışta `streaming/Dockerfile`'dan derlenir | — |
 
@@ -118,15 +119,59 @@ Boştayken maliyet: koşu sonunu yakalamak için Spark veri yokken de her `METRI
 boş bir parti çalıştırır (2 sn'de ~%30 tek çekirdek). Çalışmadığınız zamanlarda `docker compose stop`
 kullanın.
 
+### ClickHouse
+
+ClickHouse üç topic'i Kafka'dan kendisi okur ve tablolara yazar. Tablolar `docker compose up`'ta
+`clickhouse-init` tarafından kurulur. Kafka broker ve topic adları SQL'e elle yazılmaz; `.env`'den
+gelir, yani topic adı değişirse yalnızca `.env` düzenlenir.
+
+| Tablo | İçerik |
+|---|---|
+| `traffic_raw` | Ham kayıtlar (`traffic.raw`) |
+| `traffic_metrics` | Spark'ın pencere göstergeleri (`traffic.metrics`), gelen her kopyayla |
+| `traffic_metrics_dedup` | Tekrarsız pencereler: pencere başına tek satır. Sorgular ve Grafana bunu kullanır |
+| `signal_events` | Uygulanan sinyal planları (`signal.events`) |
+| `kafka_rejected` | Bozuk JSON ya da gerekli alanı eksik mesajlar, hata nedeniyle |
+
+Her tabloda `ingested_at`, satırın ClickHouse'a yazıldığı andır (UTC). `traffic_metrics_dedup`'taki
+`processing_delay_ms` işleme gecikmesidir: pencerenin ClickHouse'a ilk varışı − `min_produced_at`.
+
+Spark, Kafka'ya "en az bir kez" yazar: çökme sonrası aynı pencere iki kez gelebilir.
+`traffic_metrics_dedup` ilk geleni alır; `copies` sütunu 1'den büyükse o pencere tekrar gelmiştir.
+
+Sorgu denemek için (kullanıcı ve şifre `.env`'den okunur):
+
+```powershell
+docker compose exec clickhouse clickhouse-client --database traffic --query "SELECT run_id, junction_id, window_start, avg_queue, processing_delay_ms, copies FROM traffic_metrics_dedup ORDER BY run_id, junction_id, window_start"
+docker compose exec clickhouse clickhouse-client --database traffic --query "SELECT topic, error, raw_message FROM kafka_rejected"
+```
+
+**Bir koşuyu yeniden çalıştırmadan önce** o koşunun satırlarını silin. `run_id` aynı kalırsa
+(`senaryo_mod_tohum`) yeni koşunun pencereleri eskileriyle karışır ve `traffic_metrics_dedup` eski
+değerleri gösterir. Örnek, `s2_adaptive_1` için:
+
+```powershell
+docker compose exec clickhouse clickhouse-client --database traffic --param_run=s2_adaptive_1 --multiquery --query "DELETE FROM traffic_raw WHERE run_id = {run:String}; DELETE FROM traffic_metrics WHERE run_id = {run:String}; DELETE FROM signal_events WHERE run_id = {run:String};"
+```
+
+**Şemayı değiştirmek:** `clickhouse-init` yalnızca olmayan tabloyu kurar (`IF NOT EXISTS`); var olan
+bir tablo ya da view SQL dosyası değişince kendiliğinden güncellenmez. Değişen nesneyi silin
+(`DROP VIEW mv_traffic_raw` gibi) ve `docker compose up clickhouse-init` çalıştırın. Asıl tabloyu
+silmek içindeki veriyi de siler.
+
 ### Akışı sıfırlamak
 
-Kafka'daki mesajları ve Spark'ın konumunu birlikte siler; ClickHouse ve Grafana verisine dokunmaz:
+Kafka'daki mesajları ve Spark'ın konumunu birlikte siler; ClickHouse ve Grafana verisine dokunmaz.
+ClickHouse'un Kafka'da okuduğu yer de silinir; yeni mesajları baştan okur, eski satırları ise tutar.
 
 ```powershell
 docker compose rm -sf kafka kafka-init spark
 docker volume rm yazlab-trafik_kafka-data yazlab-trafik_spark-checkpoint
 docker compose up -d
 ```
+
+ClickHouse'u da boşaltmak için ilk satıra `clickhouse`, ikinci satıra `yazlab-trafik_clickhouse-data`
+ekleyin; tablolar `up`'ta yeniden kurulur.
 
 ## Testler
 

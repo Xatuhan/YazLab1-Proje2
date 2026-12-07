@@ -75,7 +75,7 @@ services:
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list
     restart: "no"
 
-  # Analitik / zaman serisi deposu. infra/clickhouse/*.sql ilk açılışta (boş veride) çalışır.
+  # Analitik / zaman serisi deposu. Tabloları clickhouse-init kurar; Kafka'dan kendisi okur.
   clickhouse:
     image: clickhouse/clickhouse-server:26.8.55.16
     hostname: clickhouse
@@ -92,7 +92,6 @@ services:
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?.env eksik}
     volumes:
       - clickhouse-data:/var/lib/clickhouse
-      - ./infra/clickhouse:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "clickhouse-client --user \"$$CLICKHOUSE_USER\" --password \"$$CLICKHOUSE_PASSWORD\" --query 'SELECT 1'"]
       # Açılışta 5 sn'de bir, sonra 60 sn'de bir (boşta gereksiz işlemci kullanmasın)
@@ -101,6 +100,53 @@ services:
       interval: 60s
       timeout: 10s
       retries: 3
+
+  # Tek seferlik: infra/clickhouse/schema/*.sql dosyalarını .env'deki veritabanında çalıştırır, sonra
+  # kapanır. Her `up`'ta çalışır; komutlar IF NOT EXISTS olduğu için var olan tabloya dokunmaz.
+  # (İmajın kendi ilk açılış klasörü kullanılmadı: yalnızca boş volume'da çalışır ve veritabanı seçmez.)
+  clickhouse-init:
+    image: clickhouse/clickhouse-server:26.8.55.16
+    mem_limit: 512m
+    cpus: 1
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+      # Kafka tabloları açılırken topic'ler var olmalı (otomatik topic açma kapalı)
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      # clickhouse-client kullanıcı ve şifreyi bu değişkenlerden okur (komut satırında görünmez)
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:?.env eksik}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?.env eksik}
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:?.env eksik}
+      # SQL'deki __AD__ yer tutucularına yazılır
+      KAFKA_BOOTSTRAP: kafka:9092
+      TOPIC_TRAFFIC_RAW: ${TOPIC_TRAFFIC_RAW:?.env eksik}
+      TOPIC_TRAFFIC_METRICS: ${TOPIC_TRAFFIC_METRICS:?.env eksik}
+      TOPIC_SIGNAL_EVENTS: ${TOPIC_SIGNAL_EVENTS:?.env eksik}
+    volumes:
+      - ./infra/clickhouse/schema:/schema:ro
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        # Değerler SQL metnine girdiği için yalnızca güvenli karakterlere izin verilir
+        for v in KAFKA_BOOTSTRAP TOPIC_TRAFFIC_RAW TOPIC_TRAFFIC_METRICS TOPIC_SIGNAL_EVENTS; do
+          eval "val=\$$$$v"
+          if ! printf '%s' "$$val" | grep -Eq '^[A-Za-z0-9._:-]+$$'; then
+            echo "Geçersiz değer: $$v (yalnızca harf, rakam ve . _ - : olabilir)"; exit 1
+          fi
+        done
+        for f in /schema/*.sql; do
+          echo "çalışıyor: $$f"
+          sed -e "s|__KAFKA_BOOTSTRAP__|$$KAFKA_BOOTSTRAP|g" \
+              -e "s|__TOPIC_TRAFFIC_RAW__|$$TOPIC_TRAFFIC_RAW|g" \
+              -e "s|__TOPIC_TRAFFIC_METRICS__|$$TOPIC_TRAFFIC_METRICS|g" \
+              -e "s|__TOPIC_SIGNAL_EVENTS__|$$TOPIC_SIGNAL_EVENTS|g" "$$f" \
+            | clickhouse-client --host clickhouse --database "$$CLICKHOUSE_DB" --multiquery
+        done
+        clickhouse-client --host clickhouse --database "$$CLICKHOUSE_DB" --query "SHOW TABLES"
+    restart: "no"
 
   # Dashboard. Veri kaynağı ve dashboard klasörü dosyayla tanımlı (dashboards/provisioning/).
   grafana:
