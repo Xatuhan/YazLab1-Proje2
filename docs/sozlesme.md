@@ -41,6 +41,9 @@ SUMO'ya iletir. Spark karar vermez; yalnızca gösterge hesaplar (PDF madde 4).
 ## 1. `traffic.raw`
 
 Yazan: A (üretici) · Okuyan: B (Spark, ClickHouse) · Her örneklemede kavşak başına bir mesaj.
+Örnekleme her simülasyon saniyesinde bir kez yapılır (`config/simulation.yaml`,
+`raw_sample_interval_seconds`). Bu yüzden 60 saniyelik bir pencerede kavşak başına ~60 kayıt olur.
+"Gelen şeritler", `config/network.yaml`'da her kavşak için `incoming_lanes` altında listelenir.
 
 | Alan | Tip | Birim / açıklama |
 |---|---|---|
@@ -50,9 +53,9 @@ Yazan: A (üretici) · Okuyan: B (Spark, ClickHouse) · Her örneklemede kavşak
 | `seq` | integer | Koşu başına 0'dan başlayıp her mesajda 1 artan tek sayaç (tüm kavşaklar için ortak). Kayıp mesajı yakalamaya yarar |
 | `produced_at` | integer | Mesajın gönderildiği an (ms). Gecikme ölçümünün başlangıcı |
 | `queue` | integer | Kavşağın gelen şeritlerinde duran araç sayısının toplamı |
-| `waiting` | number | Bekleme süresi, saniye. **AÇIK: toplam mı ortalama mı, A belirler** |
+| `waiting` | number | Gelen şeritlerdeki araçların bekleme sürelerinin **toplamı**, saniye (TraCI şerit bekleme süresi, şeritler toplanır). Kuyruk uzadıkça büyür; eşikler de toplam saniye üzerinden konur |
 | `speed` | number | Gelen şeritlerdeki ortalama hız, m/s |
-| `occupancy` | number | Doluluk. **AÇIK: 0–100 yüzde mi, 0–1 oran mı, A belirler** |
+| `occupancy` | number | Gelen şeritlerin doluluğu, **yüzde (0–100)**, şerit uzunluğuyla ağırlıklı: `100 × Σ(şerit doluluğu × şerit uzunluğu) / Σ(şerit uzunluğu)`. TraCI şerit doluluğunu 0–1 oranı olarak verir (SUMO 1.29'da ölçüldü), üretici yüzdeye çevirir. Ayar `config/simulation.yaml`'da |
 
 ```json
 {"run_id":"s2_adaptive_1","junction_id":"K1","sim_time":605.0,"seq":1812,
@@ -139,10 +142,10 @@ ClickHouse'a varış anı − `min_produced_at` olarak hesaplanır.
 | # | Madde | Öneri | A |
 |---|---|---|---|
 | 1 | Topic adları | `traffic.raw`, `traffic.metrics`, `signal.commands`, `signal.events` | |
-| 2 | `junction_id` | Mantıksal ad `K1`–`K3`; eşleşme `config/network.yaml` | |
+| 2 | `junction_id` | Mantıksal ad `K1`–`K3`; eşleşme `config/network.yaml` | Evet (6 Aralık; dosya `feature/a-simulation` dalında) |
 | 3 | `run_id` | `senaryo_mod_tohum`, ör. `s2_adaptive_1` | |
 | 4 | `seq` | Koşu başına tek sayaç, 0'dan artar | |
-| 5 | Birimler | `queue` adet, `speed` m/s; `waiting` ve `occupancy` A belirler | |
+| 5 | Birimler | `queue` adet, `speed` m/s, `waiting` toplam saniye, `occupancy` yüzde 0–100 | Evet (6 Aralık; `occupancy` TraCI'de 0–1 ölçüldü, üretici yüzdeye çevirir) |
 | 6 | Pencere zamanı | `window_start` / `window_end` simülasyon saniyesi (ms kuralının istisnası) | |
 | 7 | `level` | `low`, `medium`, `high` | |
 | 8 | Başlangıç olayı | `end_to_end_ms` = `null` | |
