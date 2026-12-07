@@ -3,26 +3,33 @@
 ## Run setup
 
 - SUMO: 1.29.0
-- Network: `simulation/pendik_osm/osm_project.net.xml.gz`
-- Demand: S1 seeds 1, 2, and 3; 1800-second runs at a 1-second step
-- Queue sampling: SUMO `--queue-output`, 60-second period
-- Queue lanes: K1 `-213268566#1_0` (Künye Sokak); K2 `213268474#1_0` (Bekçi Sokak)
-- Values below use 30 queue-output samples per seed. Missing lane entries count as zero. `queueing_time` is recorded as emitted by SUMO, in seconds.
+- Network: `simulation/pendik_osm/osm_project.net.xml.gz` (full network retained)
+- Demand: three `randomTrips` runs, seeds 1–3; 143 valid vehicles per seed
+- Demand endpoint pool: passenger edges within 250 m of the configured K1–K3 signal approaches; connecting streets remain available. The full network is still used for route finding.
+- Run length: 1800 seconds; simulation step: 1 second
+- Generator: `simulation/pendik_osm/generate_s1.bat`
 
-## Side-road baseline
+The generator reports some unreachable directed edge pairs and discards those candidate trips. The generated route files contain no invalid routes. Re-running the generator produced byte-equivalent vehicle route lists for all three seeds; all endpoints were within the focused edge pools, and the three seeds differed from one another.
 
-| Seed | K1 mean queue (m) | K1 max queue (m) | K1 mean queueing_time (s) | K1 max queueing_time (s) | K2 mean queue (m) | K2 max queue (m) | K2 mean queueing_time (s) | K2 max queueing_time (s) |
-|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | 0.40 | 6.00 | 0.47 | 10 | 0.40 | 13.55 | 0.57 | 14 |
-| 2 | 0.20 | 6.00 | 0.20 | 6 | 0.85 | 13.50 | 0.60 | 12 |
-| 3 | 0.40 | 6.00 | 0.50 | 8 | 0.80 | 6.01 | 0.50 | 6 |
+## Side-road telemetry
+
+Measured every simulation second on K1 lane `-213268566#1_0` (Künye Sokak) and K2 lane `213268474#1_0` (Bekçi Sokak). `queue` is the number of halting vehicles from `lane.getLastStepHaltingNumber`. `waiting` is the sum, in seconds, of `vehicle.getWaitingTime` for vehicles currently on that side-road lane. The table reports the time mean and peak of each raw value over 1800 samples. This defines the open contract field `waiting` as a per-lane total at each sample; `traffic.metrics.avg_waiting` can then average those raw samples over its window.
+
+| Seed | Junction | Mean queue (vehicles) | Peak queue (vehicles) | Mean waiting sum (s) | Peak waiting sum (s) |
+|---:|:---:|---:|---:|---:|---:|
+| 1 | K1 | 0.062 | 1 | 1.099 | 37 |
+| 1 | K2 | 0.125 | 2 | 0.946 | 34 |
+| 2 | K1 | 0.060 | 2 | 0.626 | 46 |
+| 2 | K2 | 0.079 | 1 | 0.488 | 19 |
+| 3 | K1 | 0.070 | 1 | 1.223 | 38 |
+| 3 | K2 | 0.099 | 2 | 0.767 | 21 |
+
+Use this as the S1 reference when selecting S3 thresholds. These are side-road-only values; the Kafka `queue` field for a complete junction still sums all of that junction's incoming lanes.
 
 ## GUI check
 
-Opened `s1_seed1.sumocfg` in SUMO GUI. The network and route file loaded, and the run reached the configured end without a route error. The whole network was visible; this pass did not clearly resolve individual moving vehicles at K1–K3, so the close-up visual check remains outstanding.
+`s1_seed1.sumocfg` loaded in SUMO GUI and reached the configured end at 1799 seconds without a route error. `osm.view.xml` opens centered on the K1–K3 area. At a close zoom, consecutive GUI frames showed vehicles moving on the corridor and near its signalized junctions; no route error appeared in the GUI log.
 
-## Notes
+## Re-running
 
-- Queue and queueing-time values are low in this baseline. Use them as S1 reference measurements before choosing S3 congestion thresholds.
-- These queue-output `queueing_time` values are SUMO's lane queue measurements. Do not treat them as the Kafka contract's published `waiting` metric until the producer calculation is wired and compared.
-- Raw queue XML files are generated under ignored `results/s1/`; the summary here is the tracked record.
+From the repository root, activate `.venv` and run `simulation/pendik_osm/generate_s1.bat`. To refresh the side-road measurements, run `python scripts/measure_s1_side_roads.py` from the repository root.
