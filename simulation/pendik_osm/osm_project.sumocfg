@@ -7,6 +7,11 @@
     <route-files value="osm.passenger.trips.xml" />
     <additional-files value="output.add.xml" />
   </input>
+  <time>
+    <begin value="0" />
+    <end value="1800" />
+    <step-length value="1" />
+  </time>
   <output>
     <tripinfo-output value="osm_project.tripinfos.xml" />
     <statistic-output value="osm_project.stats.xml" />
