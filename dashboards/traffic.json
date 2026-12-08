@@ -1,7 +1,7 @@
 {
   "uid": "trafik",
   "title": "Adaptif trafik sinyali",
-  "description": "Kavşakların anlık durumu, seçili sinyal planı, kuyruk ve bekleme. Veri: ClickHouse (salt okunur kullanıcı).",
+  "description": "Kavşakların anlık durumu, seçili sinyal planı, kuyruk ve bekleme, plan değişimleri ve gecikme. Veri: ClickHouse (salt okunur kullanıcı).",
   "tags": [
     "trafik"
   ],
@@ -366,7 +366,7 @@
             "properties": [
               {
                 "id": "unit",
-                "value": "ms"
+                "value": "suffix: ms"
               },
               {
                 "id": "noValue",
@@ -446,6 +446,9 @@
             "pointSize": 4,
             "showPoints": "always",
             "spanNulls": false
+          },
+          "color": {
+            "mode": "palette-classic-by-name"
           }
         },
         "overrides": []
@@ -502,7 +505,337 @@
             "pointSize": 4,
             "showPoints": "always",
             "spanNulls": false
+          },
+          "color": {
+            "mode": "palette-classic-by-name"
           }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "row",
+      "title": "Kontrol değişiklikleri",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 24
+      },
+      "panels": []
+    },
+    {
+      "id": 11,
+      "type": "state-timeline",
+      "title": "Sinyal planı değişimleri",
+      "description": "Kavşak başına bir şerit; her renk bir sinyal planı. Şerit, planın uygulandığı gerçek saatte değişir (signal.events). Renkler koşudaki ilk görülme sırasına göre verilir: başlangıç planı yeşil, sonraki planlar turuncu, mor, mavi … Sabit modda her kavşakta tek renk görünür.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 25
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT fromUnixTimestamp64Milli(applied_at) AS time, junction_id, plan_id\nFROM signal_events\nWHERE run_id = ${run_id:sqlstring}\nORDER BY time\nLIMIT 10000"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT plan_id AS deger, plan_id AS metin,\n       ['green', 'orange', 'purple', 'blue', 'red', 'yellow', 'dark-green', 'dark-orange']\n         [(row_number() OVER (ORDER BY min(applied_at), plan_id) - 1) % 8 + 1] AS renk\nFROM signal_events\nWHERE run_id = ${run_id:sqlstring}\nGROUP BY plan_id\nORDER BY min(applied_at), plan_id\nLIMIT 100"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "configFromData",
+          "options": {
+            "configRefId": "B",
+            "applyTo": {
+              "id": "byName",
+              "options": "plan_id"
+            },
+            "mappings": [
+              {
+                "fieldName": "deger",
+                "handlerKey": "mappings.value"
+              },
+              {
+                "fieldName": "metin",
+                "handlerKey": "mappings.text"
+              },
+              {
+                "fieldName": "renk",
+                "handlerKey": "mappings.color"
+              }
+            ]
+          }
+        },
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "junction_id"
+            ],
+            "keepFields": false,
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "displayName": "${__field.labels.junction_id}",
+          "custom": {
+            "fillOpacity": 80,
+            "lineWidth": 1
+          },
+          "noValue": "Bu koşuda plan olayı yok",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "mergeValues": true,
+        "showValue": "auto",
+        "alignValue": "left",
+        "rowHeight": 0.8,
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 12,
+      "type": "row",
+      "title": "Gecikme",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 32
+      },
+      "panels": []
+    },
+    {
+      "id": 13,
+      "type": "stat",
+      "title": "Gecikme özeti",
+      "description": "Uçtan uca: plan uygulandığı an − kararı tetikleyen ilk ölçümün üretildiği an (signal.events). Yalnızca adaptif modda oluşur. İşleme: pencerenin ClickHouse'a varışı − penceredeki ilk ölçümün üretildiği an; iki modda da ölçülür.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 33
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT argMaxIf(end_to_end_ms, applied_at, end_to_end_ms IS NOT NULL) AS `Uçtan uca, son`,\n       round(avg(end_to_end_ms)) AS `Uçtan uca, ortalama`,\n       max(end_to_end_ms) AS `Uçtan uca, en yüksek`\nFROM signal_events\nWHERE run_id = ${run_id:sqlstring}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT round(avg(processing_delay_ms)) AS `İşleme, ortalama`,\n       max(processing_delay_ms) AS `İşleme, en yüksek`\nFROM traffic_metrics_dedup\nWHERE run_id = ${run_id:sqlstring}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: ms",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          },
+          "noValue": "yok",
+          "displayName": "${__field.name}"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "orientation": "horizontal",
+        "textMode": "value_and_name",
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 13,
+          "valueSize": 22
+        }
+      }
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Uçtan uca gecikme (ms)",
+      "description": "Her nokta bir plan değişikliği: plan SUMO'da uygulandığı an − kararı tetikleyen ilk ölçümün üretildiği an. Sabit modda boş kalır.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 33
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT fromUnixTimestamp64Milli(applied_at) AS time, junction_id, end_to_end_ms\nFROM signal_events\nWHERE run_id = ${run_id:sqlstring}\n  AND end_to_end_ms IS NOT NULL\n  AND $__timeFilter(fromUnixTimestamp64Milli(applied_at))\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: ms",
+          "decimals": 0,
+          "min": 0,
+          "displayName": "${__field.labels.junction_id}",
+          "custom": {
+            "lineWidth": 2,
+            "pointSize": 6,
+            "showPoints": "always",
+            "spanNulls": false,
+            "drawStyle": "points"
+          },
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "noValue": "Plan değişikliği yok (sabit modda oluşmaz)"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "İşleme gecikmesi (ms)",
+      "description": "Her nokta bir pencere: pencerenin ClickHouse'a varışı − penceredeki ilk ölçümün üretildiği an. Pencere kapanana kadar geçen süreyi de içerir.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 33
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT fromUnixTimestamp64Milli(min_produced_at) AS time, junction_id, processing_delay_ms\nFROM traffic_metrics_dedup\nWHERE run_id = ${run_id:sqlstring}\n  AND $__timeFilter(fromUnixTimestamp64Milli(min_produced_at))\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: ms",
+          "decimals": 0,
+          "min": 0,
+          "displayName": "${__field.labels.junction_id}",
+          "custom": {
+            "lineWidth": 2,
+            "pointSize": 4,
+            "showPoints": "always",
+            "spanNulls": false,
+            "drawStyle": "line"
+          },
+          "color": {
+            "mode": "palette-classic-by-name"
+          },
+          "noValue": "veri yok"
         },
         "overrides": []
       },

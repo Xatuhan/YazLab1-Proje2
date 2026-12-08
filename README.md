@@ -171,6 +171,8 @@ yüklenir; veri kaynağı `dashboards/provisioning/` dosyalarından kurulur, ell
 | Kavşakların anlık durumu | Her kavşağın son penceredeki kuyruğu (renkli) ve beklemesi; son pencere ve son veriden bu yana geçen süre |
 | Seçili sinyal planı | Her kavşağın `signal_events`'teki son planı, uygulandığı an ve uçtan uca gecikmesi |
 | Kuyruk ve bekleme | Kavşak başına bir çizgi, her nokta bir pencere |
+| Kontrol değişiklikleri | Kavşak başına bir şerit; plan her değiştiğinde renk değişir. Renkler koşudaki ilk görülme sırasına göre verilir (başlangıç planı yeşil, sonrakiler turuncu, mor, mavi …), plan adları ayar gerektirmez |
+| Gecikme | Uçtan uca gecikme (plan uygulandığı an − kararı tetikleyen ilk ölçümün üretildiği an; yalnızca adaptif modda) ve işleme gecikmesi (pencerenin ClickHouse'a varışı − penceredeki ilk ölçümün üretildiği an; iki modda da). Özet kutusu ve kavşak başına grafikler |
 
 - Üstteki **Koşu** listesinden koşu seçilir; en yeni koşu en üsttedir. Panel 5 sn'de bir yenilenir.
 - Zaman eksenindeki saat, pencerenin ilk kaydının üretildiği gerçek saattir. Eski bir koşuya bakarken
@@ -183,6 +185,9 @@ yüklenir; veri kaynağı `dashboards/provisioning/` dosyalarından kurulur, ell
   okuyabildiği tabloları görür). Sorgu başına en çok 60 sn ve 512 MB kullanabilir.
 - Dashboard dosyadan geldiği için arayüzden kaydedilemez. Değişikliği **Share > Export > Save to file**
   ile dışa aktarıp `dashboards/traffic.json` yerine koyun, sonra `docker compose restart grafana`.
+  Grafana dosyadaki değişikliği kendiliğinden görmez (Windows'ta klasör bağlamasından değişiklik
+  bildirimi gelmiyor); yeniden başlatma şart. Dashboard `grafana-data` volume'unda değil dosyada
+  durduğu için konteyner silinip yeniden kurulsa da geri gelir.
 
 ### Akışı sıfırlamak
 
