@@ -31,7 +31,8 @@ cd YazLab1-Proje2
 Copy-Item .env.example .env
 ```
 
-`.env` repoya girmez. İçindeki örnek şifreleri (`CLICKHOUSE_PASSWORD`, `GRAFANA_ADMIN_PASSWORD`) değiştirin.
+`.env` repoya girmez. İçindeki örnek şifreleri (`CLICKHOUSE_PASSWORD`, `CLICKHOUSE_GRAFANA_PASSWORD`,
+`GRAFANA_ADMIN_PASSWORD`) değiştirin; üçü birbirinden farklı olsun.
 Kafka adresi, topic adları, portlar ve şifreler yalnızca bu dosyadan okunur; topic adları
 [docs/sozlesme.md](docs/sozlesme.md) ile aynı olmalıdır.
 
@@ -158,6 +159,30 @@ docker compose exec clickhouse clickhouse-client --database traffic --param_run=
 bir tablo ya da view SQL dosyası değişince kendiliğinden güncellenmez. Değişen nesneyi silin
 (`DROP VIEW mv_traffic_raw` gibi) ve `docker compose up clickhouse-init` çalıştırın. Asıl tabloyu
 silmek içindeki veriyi de siler.
+
+### Grafana
+
+`http://localhost:3000` adresinde `.env`'deki `GRAFANA_ADMIN_USER` ve `GRAFANA_ADMIN_PASSWORD` ile giriş
+yapın. **Dashboards > Adaptif trafik sinyali** açılışta `dashboards/traffic.json`'dan kendiliğinden
+yüklenir; veri kaynağı `dashboards/provisioning/` dosyalarından kurulur, elle ayar gerekmez.
+
+| Bölüm | İçerik |
+|---|---|
+| Kavşakların anlık durumu | Her kavşağın son penceredeki kuyruğu (renkli) ve beklemesi; son pencere ve son veriden bu yana geçen süre |
+| Seçili sinyal planı | Her kavşağın `signal_events`'teki son planı, uygulandığı an ve uçtan uca gecikmesi |
+| Kuyruk ve bekleme | Kavşak başına bir çizgi, her nokta bir pencere |
+
+- Üstteki **Koşu** listesinden koşu seçilir; en yeni koşu en üsttedir. Panel 5 sn'de bir yenilenir.
+- Zaman eksenindeki saat, pencerenin ilk kaydının üretildiği gerçek saattir. Eski bir koşuya bakarken
+  sağ üstteki zaman aralığını o koşunun saatine göre genişletin.
+- Kuyruk renk eşikleri (5 ve 10 araç) **geçicidir**; eşik dosyası hazır olunca onunla aynı yapılacak.
+- Grafana, ClickHouse'a salt okunur `grafana_ro` kullanıcısıyla bağlanır
+  (`infra/clickhouse/users.d/grafana_ro.xml`, şifre `.env`'de `CLICKHOUSE_GRAFANA_PASSWORD`). Bu
+  kullanıcı yalnızca `.env`'deki veritabanını okuyabilir. Yazamaz, silemez, Kafka tablolarından mesaj
+  çekemez, sorgu günlüklerini ve kullanıcı listesini göremez (`system.tables` gibi tablolarda yalnızca
+  okuyabildiği tabloları görür). Sorgu başına en çok 60 sn ve 512 MB kullanabilir.
+- Dashboard dosyadan geldiği için arayüzden kaydedilemez. Değişikliği **Share > Export > Save to file**
+  ile dışa aktarıp `dashboards/traffic.json` yerine koyun, sonra `docker compose restart grafana`.
 
 ### Akışı sıfırlamak
 

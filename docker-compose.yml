@@ -90,10 +90,16 @@ services:
       CLICKHOUSE_DB: ${CLICKHOUSE_DB:?.env eksik}
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:?.env eksik}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?.env eksik}
+      # Grafana'nın salt okunur kullanıcısı (infra/clickhouse/users.d/grafana_ro.xml bunları okur)
+      CLICKHOUSE_GRAFANA_USER_PASSWORD: ${CLICKHOUSE_GRAFANA_PASSWORD:?.env eksik}
+      CLICKHOUSE_GRAFANA_GRANT: "GRANT SELECT ON `${CLICKHOUSE_DB}`.*"
     volumes:
       - clickhouse-data:/var/lib/clickhouse
+      - ./infra/clickhouse/users.d/grafana_ro.xml:/etc/clickhouse-server/users.d/grafana_ro.xml:ro
     healthcheck:
-      test: ["CMD-SHELL", "clickhouse-client --user \"$$CLICKHOUSE_USER\" --password \"$$CLICKHOUSE_PASSWORD\" --query 'SELECT 1'"]
+      # clickhouse-client kullanıcı adını ve şifreyi CLICKHOUSE_USER / CLICKHOUSE_PASSWORD ortam
+      # değişkenlerinden kendisi okur; şifre komut satırına (süreç listesine) yazılmaz.
+      test: ["CMD-SHELL", "clickhouse-client --query 'SELECT 1'"]
       # Açılışta 5 sn'de bir, sonra 60 sn'de bir (boşta gereksiz işlemci kullanmasın)
       start_period: 60s
       start_interval: 5s
@@ -167,10 +173,10 @@ services:
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
       GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
-      # Veri kaynağı dosyası bu değişkenleri okur
+      # Veri kaynağı dosyası bu değişkenleri okur. Grafana yalnızca salt okunur kullanıcıyı bilir;
+      # şema kuran tam yetkili kullanıcının şifresi bu konteynere verilmez.
       CLICKHOUSE_DB: ${CLICKHOUSE_DB}
-      CLICKHOUSE_USER: ${CLICKHOUSE_USER}
-      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
+      CLICKHOUSE_GRAFANA_PASSWORD: ${CLICKHOUSE_GRAFANA_PASSWORD:?.env eksik}
     volumes:
       - grafana-data:/var/lib/grafana
       - ./dashboards/provisioning:/etc/grafana/provisioning:ro

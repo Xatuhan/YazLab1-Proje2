@@ -1,0 +1,522 @@
+{
+  "uid": "trafik",
+  "title": "Adaptif trafik sinyali",
+  "description": "Kavşakların anlık durumu, seçili sinyal planı, kuyruk ve bekleme. Veri: ClickHouse (salt okunur kullanıcı).",
+  "tags": [
+    "trafik"
+  ],
+  "timezone": "browser",
+  "editable": true,
+  "graphTooltip": 1,
+  "refresh": "5s",
+  "schemaVersion": 41,
+  "time": {
+    "from": "now-30m",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": [
+      "5s",
+      "10s",
+      "30s",
+      "1m"
+    ]
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "run_id",
+        "label": "Koşu",
+        "description": "En yeni koşu en üstte. Yalnızca harf, rakam ve _ . : - içeren koşu adları listelenir.",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "clickhouse"
+        },
+        "query": "SELECT run_id FROM traffic_metrics GROUP BY run_id HAVING match(run_id, '^[A-Za-z0-9_.:-]{1,64}$') ORDER BY max(ingested_at) DESC",
+        "definition": "SELECT run_id FROM traffic_metrics GROUP BY run_id HAVING match(run_id, '^[A-Za-z0-9_.:-]{1,64}$') ORDER BY max(ingested_at) DESC",
+        "refresh": 2,
+        "sort": 0,
+        "multi": false,
+        "includeAll": false,
+        "current": {},
+        "options": []
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Kavşakların anlık durumu",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "panels": []
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Kuyruk (araç, son pencere)",
+      "description": "Her kavşağın son pencerede ortalama kuyruğu (gelen tüm şeritlerde duran araç). Renk eşikleri GEÇİCİ: A'nın eşik dosyası gelince onunla aynı yapılacak.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 10,
+        "x": 0,
+        "y": 1
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT junction_id AS kavsak, argMax(avg_queue, window_start) AS kuyruk\nFROM traffic_metrics_dedup\nWHERE run_id = ${run_id:sqlstring}\nGROUP BY junction_id\nORDER BY junction_id"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "rowsToFields",
+          "options": {
+            "mappings": [
+              {
+                "fieldName": "kavsak",
+                "handlerKey": "field.name"
+              },
+              {
+                "fieldName": "kuyruk",
+                "handlerKey": "field.value"
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 1,
+          "min": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 5
+              },
+              {
+                "color": "red",
+                "value": 10
+              }
+            ]
+          },
+          "noValue": "veri yok"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "orientation": "horizontal",
+        "textMode": "value_and_name",
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "showPercentChange": false
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Bekleme (sn, son pencere)",
+      "description": "Her kavşağın son pencerede ortalama toplam bekleme süresi: gelen şeritlerdeki araçların o anki bekleme sürelerinin toplamı.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 9,
+        "x": 10,
+        "y": 1
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT junction_id AS kavsak, argMax(avg_waiting, window_start) AS bekleme\nFROM traffic_metrics_dedup\nWHERE run_id = ${run_id:sqlstring}\nGROUP BY junction_id\nORDER BY junction_id"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "rowsToFields",
+          "options": {
+            "mappings": [
+              {
+                "fieldName": "kavsak",
+                "handlerKey": "field.name"
+              },
+              {
+                "fieldName": "bekleme",
+                "handlerKey": "field.value"
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: sn",
+          "decimals": 1,
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          },
+          "noValue": "veri yok"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "orientation": "horizontal",
+        "textMode": "value_and_name",
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "showPercentChange": false
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Akış",
+      "description": "Son pencerenin simülasyon saniyesi ve ClickHouse'a son pencerenin varışından bu yana geçen gerçek süre. Koşu sürerken birkaç saniyeyi geçmemeli.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 5,
+        "x": 19,
+        "y": 1
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT max(window_end) AS `Son pencere sonu`,\n       dateDiff('second', max(ingested_at), now64(3)) AS `Son veriden beri`\nFROM traffic_metrics_dedup\nWHERE run_id = ${run_id:sqlstring}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          },
+          "noValue": "veri yok"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Son pencere sonu"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "suffix: sim sn"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Son veriden beri"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "suffix: sn"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "orientation": "vertical",
+        "textMode": "value_and_name",
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "wideLayout": true,
+        "showPercentChange": false,
+        "text": {
+          "titleSize": 14,
+          "valueSize": 28
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "row",
+      "title": "Seçili sinyal planı",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 7
+      },
+      "panels": []
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "Kavşak başına geçerli plan",
+      "description": "Her kavşağın signal.events'teki son kaydı. Sabit modda plan değişmez; koşu başındaki tek kayıt görünür.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 24,
+        "x": 0,
+        "y": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "table",
+          "format": 1,
+          "rawSql": "SELECT junction_id AS `Kavşak`,\n       argMax(plan_id, sim_time) AS `Plan`,\n       max(sim_time) AS `Son değişim (sim sn)`,\n       fromUnixTimestamp64Milli(argMax(applied_at, sim_time)) AS `Uygulandığı an`,\n       argMax(end_to_end_ms, sim_time) AS `Uçtan uca gecikme`,\n       count() AS `Plan olayı sayısı`\nFROM signal_events\nWHERE run_id = ${run_id:sqlstring}\nGROUP BY junction_id\nORDER BY junction_id"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Bu koşuda plan olayı yok",
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Uçtan uca gecikme"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ms"
+              },
+              {
+                "id": "noValue",
+                "value": "—"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Uygulandığı an"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsLocal"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "id": 7,
+      "type": "row",
+      "title": "Kuyruk ve bekleme",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 14
+      },
+      "panels": []
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Ortalama kuyruk (araç)",
+      "description": "Kavşak başına bir çizgi; her nokta bir pencere. Yatay eksen pencerenin ilk kaydının üretildiği gerçek saattir; eski bir koşu için üstteki zaman aralığını o koşuya göre değiştirin.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 15
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT fromUnixTimestamp64Milli(min_produced_at) AS time, junction_id, avg_queue\nFROM traffic_metrics_dedup\nWHERE run_id = ${run_id:sqlstring}\n  AND $__timeFilter(fromUnixTimestamp64Milli(min_produced_at))\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 1,
+          "min": 0,
+          "displayName": "${__field.labels.junction_id}",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "showPoints": "always",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Ortalama bekleme (sn)",
+      "description": "Kavşak başına bir çizgi; her nokta bir pencere. Değer, gelen şeritlerdeki araçların o anki bekleme sürelerinin toplamının pencere ortalamasıdır.",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 15
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "queryType": "timeseries",
+          "format": 0,
+          "rawSql": "SELECT fromUnixTimestamp64Milli(min_produced_at) AS time, junction_id, avg_waiting\nFROM traffic_metrics_dedup\nWHERE run_id = ${run_id:sqlstring}\n  AND $__timeFilter(fromUnixTimestamp64Milli(min_produced_at))\nORDER BY time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: sn",
+          "decimals": 1,
+          "min": 0,
+          "displayName": "${__field.labels.junction_id}",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "showPoints": "always",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    }
+  ]
+}
