@@ -25,6 +25,11 @@ All three seed configurations loaded and ended at 1800 seconds without route war
 
 `queue` is the count of halting vehicles sampled each second. `waiting` is the sum, in seconds, of each vehicle's current `getWaitingTime()` while it is on the measured lane. CSV files report temporal means and peaks across 1800 samples. This is a raw per-lane total at each sample, consistent with the S1 baseline measurement method.
 
+## GUI check
+
+- `s3_seed1.sumocfg`: Loaded in SUMO-GUI and ran to `1799` seconds without route errors or teleports. Before the added demand window (`t=550`), Bekçi Sokak (`213268474#1_0`) was clear. During the window (`t=700`, `t=850`, `t=1050`), vehicles queued on `213268474#1_0` (up to 3 halting vehicles on the 21.89 m approach), spilled back along the upstream side-road feeder edges (`213268474#0`, `-860709483#0`, `-653978200#0`, `213280366#2`), and discharged onto Sahil Bulvarı (`880759187#0`) on K2's side-road green phase (`GGrrrrr`). Under fixed-time signal timing, a side-road backlog remained at `t=1799`.
+- `s2_seed1.sumocfg`: Loaded in SUMO-GUI and verified during the demand window (`t=900`, `t=1100`). Eastbound Sahil Bulvarı platoons formed across K1–K2–K3, stopping at red on K2's eastbound approach (`173490327#4`, predominantly in the left lane) and clearing on green while Bekçi Sokak remained unaffected.
+
 ## Regenerate and run
 
 From the repository root, activate `.venv` and run `simulation/pendik_osm/build_scenarios.bat`. This regenerates both flow files and all six seeded SUMO configurations. Run one scenario in SUMO-GUI with:
@@ -41,4 +46,4 @@ python scripts\measure_scenario_queues.py --scenario S2
 python scripts\measure_scenario_queues.py --scenario S3
 ```
 
-The generated queue/waiting CSVs are under ignored `results/s2` and `results/s3` directories. Headless runs and telemetry completed for all six configurations. The SUMO-GUI visual inspection is still pending.
+The generated queue/waiting CSVs are under ignored `results/s2` and `results/s3` directories. Headless runs, telemetry, and SUMO-GUI visual checks for S2 and S3 are complete.
