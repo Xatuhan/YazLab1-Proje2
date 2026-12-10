@@ -1,10 +1,21 @@
 # Shared baseline values for the scenario runner.
-# The runner and SUMO config will be wired to this file in the scenario setup step.
 simulation:
   begin_seconds: 0
   duration_seconds: 1800
   step_length_seconds: 1
+  speed_factor: 5 # Real-time multiplier: 1800s takes ~6 min (360s); 0 disables pacing.
   random_seed: 42
+  default_scenario: S1
+  default_seed: 1
+  default_mode: fixed
+  scenarios: [S1, S2, S3]
+  seeds: [1, 2, 3]
+  modes: [fixed, adaptive]
+  sumocfg_dir: simulation/pendik_osm
+  sumocfg_pattern: "{scenario}_seed{seed}.sumocfg"
+  plans_file: simulation/net/plans.add.xml
+  initial_plan_id: normal
+  results_dir: results
 traffic_demand:
   random_seed: 42
 telemetry:
