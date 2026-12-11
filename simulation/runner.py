@@ -1,8 +1,9 @@
-"""Step-by-step TraCI simulation runner and junction telemetry collector."""
+"""Step-by-step TraCI simulation runner, telemetry collector, and Kafka raw producer."""
 from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+import json
 import os
 from pathlib import Path
 import time
@@ -13,6 +14,7 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
+ENV_FILE = ROOT / ".env"
 NETWORK_CONFIG = ROOT / "config" / "network.yaml"
 SIMULATION_CONFIG = ROOT / "config" / "simulation.yaml"
 
@@ -35,6 +37,64 @@ class RunSettings:
     plans_path: Path
     initial_plan_id: str
     output_dir: Path
+    kafka_bootstrap: str | None
+    topic_raw: str | None
+
+
+class RawKafkaPublisher:
+    """Publish traffic.raw JSON records to Kafka keyed by junction_id."""
+
+    def __init__(self, bootstrap_servers: str, topic: str, client_id: str) -> None:
+        from confluent_kafka import Producer
+
+        self._topic = topic
+        self._producer = Producer(
+            {
+                "bootstrap.servers": bootstrap_servers,
+                "client.id": client_id,
+            }
+        )
+        self.delivered = 0
+        self.failed = 0
+
+    def _on_delivery(self, err, _msg) -> None:
+        if err is not None:
+            self.failed += 1
+            print(f"[kafka] delivery error on topic={self._topic}: {err}", flush=True)
+        else:
+            self.delivered += 1
+
+    def publish(self, record: dict) -> None:
+        # Refresh produced_at at send time so end-to-end latency starts right before produce.
+        record["produced_at"] = int(time.time() * 1000)
+        key = str(record["junction_id"]).encode("utf-8")
+        value = json.dumps(record, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        try:
+            self._producer.produce(
+                topic=self._topic,
+                key=key,
+                value=value,
+                callback=self._on_delivery,
+            )
+        except BufferError:
+            self._producer.poll(0.5)
+            self._producer.produce(
+                topic=self._topic,
+                key=key,
+                value=value,
+                callback=self._on_delivery,
+            )
+        self._producer.poll(0)
+
+    def close(self) -> tuple[int, int]:
+        remaining = self._producer.flush(10.0)
+        if remaining:
+            self.failed += remaining
+            print(
+                f"[kafka] flush timed out with {remaining} undelivered message(s) on topic={self._topic}",
+                flush=True,
+            )
+        return self.delivered, self.failed
 
 
 def load_yaml(path: Path) -> dict:
@@ -42,12 +102,66 @@ def load_yaml(path: Path) -> dict:
         return yaml.safe_load(stream)
 
 
+def load_env_file(path: Path) -> None:
+    """Load key=value pairs from .env without overriding existing environment variables."""
+    if not path.is_file():
+        return
+    for raw_line in path.read_text(encoding="utf-8-sig").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+            value = value[1:-1]
+        if key:
+            os.environ.setdefault(key, value)
+
+
+def resolve_kafka_settings(
+    kafka_cfg: dict,
+    args: argparse.Namespace,
+) -> tuple[str | None, str | None]:
+    """Resolve Kafka bootstrap address and raw topic from CLI, env, or .env."""
+    if args.no_kafka:
+        return None, None
+
+    bootstrap = (
+        args.kafka_bootstrap
+        or os.getenv("KAFKA_BOOTSTRAP")
+        or os.getenv("KAFKA_BOOTSTRAP_SERVERS")
+    )
+    if not bootstrap:
+        external_port = os.getenv("KAFKA_EXTERNAL_PORT")
+        local_host = os.getenv("KAFKA_EXTERNAL_HOST") or kafka_cfg.get("local_host")
+        if external_port and local_host:
+            bootstrap = f"{local_host}:{external_port}"
+
+    topic_raw = args.topic_raw or os.getenv("TOPIC_TRAFFIC_RAW")
+    missing = []
+    if not bootstrap:
+        missing.append("KAFKA_BOOTSTRAP (or KAFKA_EXTERNAL_PORT)")
+    if not topic_raw:
+        missing.append("TOPIC_TRAFFIC_RAW")
+    if missing:
+        raise RuntimeError(
+            "Missing Kafka setting(s): "
+            + ", ".join(missing)
+            + ". Copy .env.example to .env, set them in the environment, or pass --no-kafka."
+        )
+    return bootstrap, topic_raw
+
+
 def resolve_run_settings(
-    sim_cfg: dict,
-    telemetry_cfg: dict,
+    sim_yaml: dict,
     args: argparse.Namespace,
 ) -> RunSettings:
-    """Resolve scenario, seed, mode, and pacing from CLI, env, and config."""
+    """Resolve scenario, seed, mode, pacing, and Kafka settings from CLI, env, and config."""
+    sim_cfg = sim_yaml["simulation"]
+    telemetry_cfg = sim_yaml["telemetry"]
+    kafka_cfg = sim_yaml.get("kafka", {})
+
     scenario = (
         args.scenario
         or os.getenv("SIM_SCENARIO")
@@ -91,6 +205,8 @@ def resolve_run_settings(
     if not plans_path.is_file():
         raise FileNotFoundError(f"Signal plans file not found: {plans_path}")
 
+    kafka_bootstrap, topic_raw = resolve_kafka_settings(kafka_cfg, args)
+
     return RunSettings(
         scenario=scenario,
         seed=seed,
@@ -106,6 +222,8 @@ def resolve_run_settings(
         plans_path=plans_path,
         initial_plan_id=str(sim_cfg["initial_plan_id"]),
         output_dir=output_dir,
+        kafka_bootstrap=kafka_bootstrap,
+        topic_raw=topic_raw,
     )
 
 
@@ -212,11 +330,12 @@ def pace_step(step_started: float, target_wall_seconds: float) -> None:
 def run_simulation(
     settings: RunSettings,
     network_cfg: dict,
+    publisher: RawKafkaPublisher | None = None,
     max_steps: int | None = None,
     gui: bool = False,
     log_interval: int = 300,
 ) -> dict[str, dict[str, float]]:
-    """Run SUMO via TraCI, pace steps, and aggregate junction sample statistics."""
+    """Run SUMO via TraCI, pace steps, publish telemetry, and summarize statistics."""
     settings.output_dir.mkdir(parents=True, exist_ok=True)
     junctions = network_cfg["junctions"]
     cmd = build_sumo_command(settings, gui=gui)
@@ -271,6 +390,8 @@ def run_simulation(
                         seq=seq,
                     )
                     seq += 1
+                    if publisher is not None:
+                        publisher.publish(record)
                     latest_records.append(record)
                     s = stats[jid]
                     s["samples"] += 1
@@ -294,10 +415,15 @@ def run_simulation(
     finally:
         conn.close()
 
+    kafka_summary = ""
+    if publisher is not None:
+        delivered, failed = publisher.close()
+        kafka_summary = f" kafka_delivered={delivered} kafka_failed={failed}"
+
     wall_elapsed = time.monotonic() - run_started
     print(
-        f"Completed run_id={settings.run_id} steps={step_count} messages={seq} "
-        f"wall={wall_elapsed:.2f}s outputs={settings.output_dir}",
+        f"Completed run_id={settings.run_id} steps={step_count} messages={seq}"
+        f"{kafka_summary} wall={wall_elapsed:.2f}s outputs={settings.output_dir}",
         flush=True,
     )
     for jid, s in stats.items():
@@ -310,6 +436,8 @@ def run_simulation(
             f"avg_occ={s['occupancy_sum'] / n:.3f}% (max={s['occupancy_max']:.2f}%)",
             flush=True,
         )
+    if publisher is not None and publisher.failed:
+        raise RuntimeError(f"{publisher.failed} Kafka message(s) failed delivery on {settings.topic_raw}")
     return stats
 
 
@@ -319,6 +447,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--seed", type=int, help="Scenario seed from config/simulation.yaml")
     parser.add_argument("--mode", help="Control mode from config/simulation.yaml (fixed or adaptive)")
     parser.add_argument("--speed-factor", type=float, help="Override simulation.speed_factor (0 disables sleep)")
+    parser.add_argument("--kafka-bootstrap", help="Override Kafka bootstrap servers (else env/.env)")
+    parser.add_argument("--topic-raw", help="Override raw telemetry topic name (else env/.env)")
+    parser.add_argument("--no-kafka", action="store_true", help="Run simulation without publishing to Kafka")
     parser.add_argument("--max-steps", type=int, help="Optional step limit for quick smoke tests")
     parser.add_argument("--log-interval", type=int, default=300, help="Log telemetry every N sim seconds (0 disables)")
     parser.add_argument("--gui", action="store_true", help="Run with sumo-gui instead of headless sumo")
@@ -326,17 +457,28 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> int:
+    load_env_file(ENV_FILE)
     args = parse_args()
     sim_yaml = load_yaml(SIMULATION_CONFIG)
     network_cfg = load_yaml(NETWORK_CONFIG)
-    settings = resolve_run_settings(
-        sim_cfg=sim_yaml["simulation"],
-        telemetry_cfg=sim_yaml["telemetry"],
-        args=args,
-    )
+    settings = resolve_run_settings(sim_yaml=sim_yaml, args=args)
+
+    publisher: RawKafkaPublisher | None = None
+    if settings.kafka_bootstrap and settings.topic_raw:
+        publisher = RawKafkaPublisher(
+            bootstrap_servers=settings.kafka_bootstrap,
+            topic=settings.topic_raw,
+            client_id=settings.run_id,
+        )
+        print(
+            f"Kafka producer configured: bootstrap={settings.kafka_bootstrap} topic={settings.topic_raw}",
+            flush=True,
+        )
+
     run_simulation(
         settings=settings,
         network_cfg=network_cfg,
+        publisher=publisher,
         max_steps=args.max_steps,
         gui=args.gui,
         log_interval=args.log_interval,

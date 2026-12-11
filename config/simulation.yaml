@@ -25,4 +25,6 @@ telemetry:
     published_scale: percent_0_to_100
     junction_aggregation: lane_length_weighted_mean
     aggregation_formula: "100 * sum(raw_lane_occupancy * lane_length_m) / sum(lane_length_m)"
+kafka:
+  local_host: localhost # Combined with KAFKA_EXTERNAL_PORT when KAFKA_BOOTSTRAP is unset.
 # The metrics window duration stays in .env, as specified by the A/B agreement.
