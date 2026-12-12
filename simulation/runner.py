@@ -1,4 +1,4 @@
-"""Step-by-step TraCI simulation runner, telemetry collector, and Kafka raw producer."""
+"""Step-by-step TraCI simulation runner, Kafka telemetry producer, and plan applier."""
 from __future__ import annotations
 
 import argparse
@@ -39,15 +39,16 @@ class RunSettings:
     output_dir: Path
     kafka_bootstrap: str | None
     topic_raw: str | None
+    topic_commands: str | None
+    topic_events: str | None
 
 
-class RawKafkaPublisher:
-    """Publish traffic.raw JSON records to Kafka keyed by junction_id."""
+class KafkaJsonPublisher:
+    """Publish UTF-8 JSON records to Kafka topics keyed by junction_id."""
 
-    def __init__(self, bootstrap_servers: str, topic: str, client_id: str) -> None:
+    def __init__(self, bootstrap_servers: str, client_id: str) -> None:
         from confluent_kafka import Producer
 
-        self._topic = topic
         self._producer = Producer(
             {
                 "bootstrap.servers": bootstrap_servers,
@@ -57,31 +58,30 @@ class RawKafkaPublisher:
         self.delivered = 0
         self.failed = 0
 
-    def _on_delivery(self, err, _msg) -> None:
+    def _on_delivery(self, err, msg) -> None:
         if err is not None:
             self.failed += 1
-            print(f"[kafka] delivery error on topic={self._topic}: {err}", flush=True)
+            topic = msg.topic() if msg is not None else "unknown"
+            print(f"[kafka] delivery error on topic={topic}: {err}", flush=True)
         else:
             self.delivered += 1
 
-    def publish(self, record: dict) -> None:
-        # Refresh produced_at at send time so end-to-end latency starts right before produce.
-        record["produced_at"] = int(time.time() * 1000)
-        key = str(record["junction_id"]).encode("utf-8")
-        value = json.dumps(record, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    def publish(self, topic: str, key: str, payload: dict) -> None:
+        encoded_key = key.encode("utf-8")
+        encoded_value = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         try:
             self._producer.produce(
-                topic=self._topic,
-                key=key,
-                value=value,
+                topic=topic,
+                key=encoded_key,
+                value=encoded_value,
                 callback=self._on_delivery,
             )
         except BufferError:
             self._producer.poll(0.5)
             self._producer.produce(
-                topic=self._topic,
-                key=key,
-                value=value,
+                topic=topic,
+                key=encoded_key,
+                value=encoded_value,
                 callback=self._on_delivery,
             )
         self._producer.poll(0)
@@ -90,11 +90,61 @@ class RawKafkaPublisher:
         remaining = self._producer.flush(10.0)
         if remaining:
             self.failed += remaining
-            print(
-                f"[kafka] flush timed out with {remaining} undelivered message(s) on topic={self._topic}",
-                flush=True,
-            )
+            print(f"[kafka] flush timed out with {remaining} undelivered message(s)", flush=True)
         return self.delivered, self.failed
+
+
+class SignalCommandConsumer:
+    """Non-blocking Kafka consumer for signal.commands messages."""
+
+    def __init__(self, bootstrap_servers: str, topic: str, run_id: str) -> None:
+        from confluent_kafka import Consumer
+
+        self._topic = topic
+        self._run_id = run_id
+        self._consumer = Consumer(
+            {
+                "bootstrap.servers": bootstrap_servers,
+                "group.id": f"runner-{run_id}-{int(time.time() * 1000)}",
+                "auto.offset.reset": "latest",
+                "enable.auto.commit": False,
+            }
+        )
+        self._consumer.subscribe([topic])
+        # Wait briefly for initial partition assignment so latest offset is anchored before step 1.
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            self._consumer.poll(0.05)
+            if self._consumer.assignment():
+                break
+
+    def poll_commands(self, max_batch: int = 50) -> list[dict]:
+        """Drain currently buffered commands without blocking the simulation step."""
+        messages = self._consumer.consume(num_messages=max_batch, timeout=0.0)
+        commands: list[dict] = []
+        for msg in messages:
+            if msg is None:
+                continue
+            if msg.error():
+                print(f"[kafka] command consumer error on {self._topic}: {msg.error()}", flush=True)
+                continue
+            raw_value = msg.value()
+            if raw_value is None:
+                continue
+            try:
+                payload = json.loads(raw_value.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                print(f"[kafka] ignoring malformed command JSON: {exc}", flush=True)
+                continue
+            if not isinstance(payload, dict):
+                continue
+            if payload.get("run_id") != self._run_id:
+                continue
+            commands.append(payload)
+        return commands
+
+    def close(self) -> None:
+        self._consumer.close()
 
 
 def load_yaml(path: Path) -> dict:
@@ -121,11 +171,12 @@ def load_env_file(path: Path) -> None:
 
 def resolve_kafka_settings(
     kafka_cfg: dict,
+    mode: str,
     args: argparse.Namespace,
-) -> tuple[str | None, str | None]:
-    """Resolve Kafka bootstrap address and raw topic from CLI, env, or .env."""
+) -> tuple[str | None, str | None, str | None, str | None]:
+    """Resolve Kafka bootstrap and topic names from CLI, env, or .env."""
     if args.no_kafka:
-        return None, None
+        return None, None, None, None
 
     bootstrap = (
         args.kafka_bootstrap
@@ -139,18 +190,25 @@ def resolve_kafka_settings(
             bootstrap = f"{local_host}:{external_port}"
 
     topic_raw = args.topic_raw or os.getenv("TOPIC_TRAFFIC_RAW")
+    topic_events = args.topic_events or os.getenv("TOPIC_SIGNAL_EVENTS")
+    topic_commands = args.topic_commands or os.getenv("TOPIC_SIGNAL_COMMANDS")
+
     missing = []
     if not bootstrap:
         missing.append("KAFKA_BOOTSTRAP (or KAFKA_EXTERNAL_PORT)")
     if not topic_raw:
         missing.append("TOPIC_TRAFFIC_RAW")
+    if not topic_events:
+        missing.append("TOPIC_SIGNAL_EVENTS")
+    if mode == "adaptive" and not topic_commands:
+        missing.append("TOPIC_SIGNAL_COMMANDS")
     if missing:
         raise RuntimeError(
             "Missing Kafka setting(s): "
             + ", ".join(missing)
             + ". Copy .env.example to .env, set them in the environment, or pass --no-kafka."
         )
-    return bootstrap, topic_raw
+    return bootstrap, topic_raw, topic_commands, topic_events
 
 
 def resolve_run_settings(
@@ -205,7 +263,11 @@ def resolve_run_settings(
     if not plans_path.is_file():
         raise FileNotFoundError(f"Signal plans file not found: {plans_path}")
 
-    kafka_bootstrap, topic_raw = resolve_kafka_settings(kafka_cfg, args)
+    kafka_bootstrap, topic_raw, topic_commands, topic_events = resolve_kafka_settings(
+        kafka_cfg=kafka_cfg,
+        mode=mode,
+        args=args,
+    )
 
     return RunSettings(
         scenario=scenario,
@@ -224,6 +286,8 @@ def resolve_run_settings(
         output_dir=output_dir,
         kafka_bootstrap=kafka_bootstrap,
         topic_raw=topic_raw,
+        topic_commands=topic_commands,
+        topic_events=topic_events,
     )
 
 
@@ -258,10 +322,102 @@ def build_sumo_command(settings: RunSettings, gui: bool) -> list[str]:
     return cmd
 
 
-def initialize_signals(conn: traci.Connection, junctions: dict, initial_plan_id: str) -> None:
-    """Ensure every configured junction starts on the reference signal plan."""
-    for cfg in junctions.values():
-        conn.trafficlight.setProgram(cfg["tls_id"], initial_plan_id)
+def build_signal_event(
+    run_id: str,
+    junction_id: str,
+    plan_id: str,
+    sim_time: float,
+    applied_at: int,
+    source_produced_at: int | None = None,
+) -> dict:
+    """Build a signal.events JSON payload matching docs/sozlesme.md."""
+    end_to_end_ms = (
+        applied_at - int(source_produced_at)
+        if source_produced_at is not None
+        else None
+    )
+    return {
+        "run_id": run_id,
+        "junction_id": junction_id,
+        "plan_id": plan_id,
+        "sim_time": round(float(sim_time), 3),
+        "applied_at": int(applied_at),
+        "end_to_end_ms": end_to_end_ms,
+    }
+
+
+def initialize_signals(
+    conn: traci.Connection,
+    junctions: dict,
+    settings: RunSettings,
+    publisher: KafkaJsonPublisher | None,
+) -> dict[str, set[str]]:
+    """Set initial signal plans, cache valid program IDs, and emit startup events."""
+    valid_plans: dict[str, set[str]] = {}
+    for jid, cfg in junctions.items():
+        tls_id = cfg["tls_id"]
+        program_ids = {logic.programID for logic in conn.trafficlight.getAllProgramLogics(tls_id)}
+        if settings.initial_plan_id not in program_ids:
+            raise RuntimeError(
+                f"Initial plan {settings.initial_plan_id!r} not found for {jid} ({tls_id})"
+            )
+        conn.trafficlight.setProgram(tls_id, settings.initial_plan_id)
+        valid_plans[jid] = program_ids
+        if publisher is not None and settings.topic_events:
+            event = build_signal_event(
+                run_id=settings.run_id,
+                junction_id=jid,
+                plan_id=settings.initial_plan_id,
+                sim_time=settings.begin_seconds,
+                applied_at=int(time.time() * 1000),
+                source_produced_at=None,
+            )
+            publisher.publish(settings.topic_events, jid, event)
+    return valid_plans
+
+
+def apply_signal_commands(
+    conn: traci.Connection,
+    commands: list[dict],
+    junctions: dict,
+    valid_plans: dict[str, set[str]],
+    settings: RunSettings,
+    publisher: KafkaJsonPublisher | None,
+    sim_time: float,
+) -> int:
+    """Apply valid signal.commands via TraCI and emit signal.events records."""
+    applied_count = 0
+    for cmd in commands:
+        jid = cmd.get("junction_id")
+        plan_id = cmd.get("plan_id")
+        if jid not in junctions:
+            print(f"[signal] ignoring command for unknown junction_id={jid!r}", flush=True)
+            continue
+        if plan_id not in valid_plans[jid]:
+            print(f"[signal] ignoring unknown plan_id={plan_id!r} for {jid}", flush=True)
+            continue
+
+        conn.trafficlight.setProgram(junctions[jid]["tls_id"], plan_id)
+        applied_at = int(time.time() * 1000)
+        raw_source_ts = cmd.get("source_produced_at")
+        source_produced_at = int(raw_source_ts) if raw_source_ts is not None else None
+        event = build_signal_event(
+            run_id=settings.run_id,
+            junction_id=jid,
+            plan_id=plan_id,
+            sim_time=sim_time,
+            applied_at=applied_at,
+            source_produced_at=source_produced_at,
+        )
+        if publisher is not None and settings.topic_events:
+            publisher.publish(settings.topic_events, jid, event)
+        applied_count += 1
+        print(
+            f"[{settings.run_id} t={sim_time:.0f}s] Applied signal command: "
+            f"{jid} -> {plan_id} (level={cmd.get('level')}, end_to_end_ms={event['end_to_end_ms']})",
+            flush=True,
+        )
+    return applied_count
 
 
 def cache_lane_lengths(conn: traci.Connection, junctions: dict) -> dict[str, float]:
@@ -282,7 +438,7 @@ def collect_junction_sample(
     sim_time: float,
     seq: int,
 ) -> dict:
-    """Collect one raw junction telemetry record matching the A/B contract schema."""
+    """Collect one raw junction telemetry record matching docs/sozlesme.md."""
     queue = 0
     waiting = 0.0
     vehicle_speeds: list[float] = []
@@ -330,12 +486,13 @@ def pace_step(step_started: float, target_wall_seconds: float) -> None:
 def run_simulation(
     settings: RunSettings,
     network_cfg: dict,
-    publisher: RawKafkaPublisher | None = None,
+    publisher: KafkaJsonPublisher | None = None,
+    command_consumer: SignalCommandConsumer | None = None,
     max_steps: int | None = None,
     gui: bool = False,
     log_interval: int = 300,
 ) -> dict[str, dict[str, float]]:
-    """Run SUMO via TraCI, pace steps, publish telemetry, and summarize statistics."""
+    """Run SUMO via TraCI, apply signal commands in adaptive mode, and publish telemetry."""
     settings.output_dir.mkdir(parents=True, exist_ok=True)
     junctions = network_cfg["junctions"]
     cmd = build_sumo_command(settings, gui=gui)
@@ -365,8 +522,9 @@ def run_simulation(
     conn = traci.getConnection(settings.run_id)
     seq = 0
     step_count = 0
+    applied_commands = 0
     try:
-        initialize_signals(conn, junctions, settings.initial_plan_id)
+        valid_plans = initialize_signals(conn, junctions, settings, publisher)
         lane_lengths = cache_lane_lengths(conn, junctions)
 
         while conn.simulation.getTime() < settings.duration_seconds:
@@ -376,6 +534,19 @@ def run_simulation(
             conn.simulationStep()
             step_count += 1
             sim_time = conn.simulation.getTime()
+
+            if settings.mode == "adaptive" and command_consumer is not None:
+                commands = command_consumer.poll_commands()
+                if commands:
+                    applied_commands += apply_signal_commands(
+                        conn=conn,
+                        commands=commands,
+                        junctions=junctions,
+                        valid_plans=valid_plans,
+                        settings=settings,
+                        publisher=publisher,
+                        sim_time=sim_time,
+                    )
 
             if step_count % sample_steps == 0:
                 latest_records: list[dict] = []
@@ -390,8 +561,10 @@ def run_simulation(
                         seq=seq,
                     )
                     seq += 1
-                    if publisher is not None:
-                        publisher.publish(record)
+                    if publisher is not None and settings.topic_raw:
+                        # Refresh produced_at at send time so end-to-end latency starts right before produce.
+                        record["produced_at"] = int(time.time() * 1000)
+                        publisher.publish(settings.topic_raw, jid, record)
                     latest_records.append(record)
                     s = stats[jid]
                     s["samples"] += 1
@@ -414,11 +587,16 @@ def run_simulation(
             pace_step(step_started, target_wall_seconds)
     finally:
         conn.close()
+        if command_consumer is not None:
+            command_consumer.close()
 
     kafka_summary = ""
     if publisher is not None:
         delivered, failed = publisher.close()
-        kafka_summary = f" kafka_delivered={delivered} kafka_failed={failed}"
+        kafka_summary = (
+            f" commands_applied={applied_commands}"
+            f" kafka_delivered={delivered} kafka_failed={failed}"
+        )
 
     wall_elapsed = time.monotonic() - run_started
     print(
@@ -437,7 +615,7 @@ def run_simulation(
             flush=True,
         )
     if publisher is not None and publisher.failed:
-        raise RuntimeError(f"{publisher.failed} Kafka message(s) failed delivery on {settings.topic_raw}")
+        raise RuntimeError(f"{publisher.failed} Kafka message(s) failed delivery")
     return stats
 
 
@@ -449,7 +627,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--speed-factor", type=float, help="Override simulation.speed_factor (0 disables sleep)")
     parser.add_argument("--kafka-bootstrap", help="Override Kafka bootstrap servers (else env/.env)")
     parser.add_argument("--topic-raw", help="Override raw telemetry topic name (else env/.env)")
-    parser.add_argument("--no-kafka", action="store_true", help="Run simulation without publishing to Kafka")
+    parser.add_argument("--topic-commands", help="Override signal commands topic name (else env/.env)")
+    parser.add_argument("--topic-events", help="Override signal events topic name (else env/.env)")
+    parser.add_argument("--no-kafka", action="store_true", help="Run simulation without publishing/consuming Kafka")
     parser.add_argument("--max-steps", type=int, help="Optional step limit for quick smoke tests")
     parser.add_argument("--log-interval", type=int, default=300, help="Log telemetry every N sim seconds (0 disables)")
     parser.add_argument("--gui", action="store_true", help="Run with sumo-gui instead of headless sumo")
@@ -463,15 +643,23 @@ def main() -> int:
     network_cfg = load_yaml(NETWORK_CONFIG)
     settings = resolve_run_settings(sim_yaml=sim_yaml, args=args)
 
-    publisher: RawKafkaPublisher | None = None
-    if settings.kafka_bootstrap and settings.topic_raw:
-        publisher = RawKafkaPublisher(
+    publisher: KafkaJsonPublisher | None = None
+    command_consumer: SignalCommandConsumer | None = None
+    if settings.kafka_bootstrap:
+        publisher = KafkaJsonPublisher(
             bootstrap_servers=settings.kafka_bootstrap,
-            topic=settings.topic_raw,
             client_id=settings.run_id,
         )
+        if settings.mode == "adaptive" and settings.topic_commands:
+            command_consumer = SignalCommandConsumer(
+                bootstrap_servers=settings.kafka_bootstrap,
+                topic=settings.topic_commands,
+                run_id=settings.run_id,
+            )
         print(
-            f"Kafka producer configured: bootstrap={settings.kafka_bootstrap} topic={settings.topic_raw}",
+            f"Kafka configured: bootstrap={settings.kafka_bootstrap} raw={settings.topic_raw} "
+            f"commands={settings.topic_commands if settings.mode == 'adaptive' else 'disabled(fixed)'} "
+            f"events={settings.topic_events}",
             flush=True,
         )
 
@@ -479,6 +667,7 @@ def main() -> int:
         settings=settings,
         network_cfg=network_cfg,
         publisher=publisher,
+        command_consumer=command_consumer,
         max_steps=args.max_steps,
         gui=args.gui,
         log_interval=args.log_interval,
