@@ -1,0 +1,19 @@
+schema_version: 1
+
+# Density classification thresholds applied to 60-second traffic.metrics windows.
+# Classification rule (OR within each level, checked from highest to lowest):
+#   - high:   avg_queue >= high.avg_queue   OR avg_waiting >= high.avg_waiting
+#   - medium: avg_queue >= medium.avg_queue OR avg_waiting >= medium.avg_waiting
+#   - low:    otherwise
+#
+# Calibration basis (seed 1, 60s windows under static normal plan):
+#   - S1 baseline: K1 max (1.40, 45.0s), K2 max (1.40, 23.0s), K3 max (0.48, 5.2s) -> stays low/medium, never high.
+#   - S2 mainline: K1..K3 reach avg_queue 4.9..14.1 and avg_waiting 50..350s -> classified high.
+#   - S3 side road: K1/K3 match S1; K2 peaks at (2.35, 56.5s) -> classified high at K2 only.
+levels:
+  medium:
+    avg_queue: 0.8
+    avg_waiting: 18.0
+  high:
+    avg_queue: 1.5
+    avg_waiting: 46.0
