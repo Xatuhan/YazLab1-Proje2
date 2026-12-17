@@ -55,7 +55,7 @@ After merging `dev-b` and `feature/a-simulation` into `main`, add the `decision`
 ## Notes
 
 - **Layer separation:** `decision/Dockerfile` installs only `confluent-kafka` and `PyYAML` (no `eclipse-sumo` or `traci`).
-- **Volume mounts:** `./results:/app/results` is required on `runner` both to read `results/s1/s1_seed*.rou.xml` and to persist `results/<run_id>/tripinfo.xml`, `summary.xml`, and `stats.xml` on the host.
+- **Volume mounts:** `./results:/app/results` persists `results/<run_id>/tripinfo.xml`, `summary.xml`, and `stats.xml` on the host. S1/S2/S3 input route files are tracked under `simulation/demand/`.
 - **Control mode separation:**
   - `fixed`: `runner` does not subscribe to or apply `signal.commands` (only emits startup `normal` events with `end_to_end_ms: null`), and `decision` parses `_fixed_` from `run_id` (`s2_fixed_1`) and emits zero commands while keeping the telemetry pipeline identical.
   - `adaptive`: `decision` emits `signal.commands` when thresholds trigger and `runner` applies them via TraCI and records `end_to_end_ms`.
