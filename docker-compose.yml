@@ -230,6 +230,62 @@ services:
       - /opt/app/windowing.py
       - /opt/app/stream.py
 
+  # Eşik tabanlı karar servisi (A): traffic.metrics'i okur, adaptif koşularda signal.commands yazar.
+  # Sabit koşuları run_id'deki "_fixed_" ile tanır ve onlara komut göndermez. Tanım: docs/docker-services.md
+  decision:
+    build:
+      context: .
+      dockerfile: decision/Dockerfile
+    image: yazlab-trafik/decision:py3.12
+    mem_limit: 512m
+    cpus: 1
+    # İmaj root kullanıcısıyla geliyor; servis yalnızca okur, root yetkisine ihtiyacı yok
+    user: "1000:1000"
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      TOPIC_TRAFFIC_METRICS: ${TOPIC_TRAFFIC_METRICS:?.env eksik}
+      TOPIC_SIGNAL_COMMANDS: ${TOPIC_SIGNAL_COMMANDS:?.env eksik}
+      DECISION_GROUP_ID: ${DECISION_GROUP_ID:-decision-service}
+      DECISION_MODE: ${DECISION_MODE:-}
+    volumes:
+      - ./config:/app/config:ro
+    restart: unless-stopped
+
+  # SUMO + TraCI koşucusu (A): traffic.raw ve signal.events yazar, adaptif modda signal.commands'ı
+  # uygular. Her koşu ayrı başlatılır (README > Deneyler); "deney" profilinde olduğu için
+  # `docker compose up -d` onu başlatmaz, `docker compose run --rm runner …` başlatır.
+  runner:
+    build:
+      context: .
+      dockerfile: simulation/Dockerfile
+    image: yazlab-trafik/runner:sumo1.29
+    profiles: ["deney"]
+    mem_limit: 1536m
+    cpus: 2
+    user: "1000:1000"
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      TOPIC_TRAFFIC_RAW: ${TOPIC_TRAFFIC_RAW:?.env eksik}
+      TOPIC_SIGNAL_COMMANDS: ${TOPIC_SIGNAL_COMMANDS:?.env eksik}
+      TOPIC_SIGNAL_EVENTS: ${TOPIC_SIGNAL_EVENTS:?.env eksik}
+      SIM_SCENARIO: ${SIM_SCENARIO:-S1}
+      SIM_SEED: ${SIM_SEED:-1}
+      SIM_MODE: ${SIM_MODE:-fixed}
+      SIM_SPEED_FACTOR: ${SIM_SPEED_FACTOR:-5}
+      # Root olmayan kullanıcının ev klasörü yok; SUMO ve Python geçici dosyaları buraya yazar
+      HOME: /tmp
+    volumes:
+      - ./config:/app/config:ro
+      # S1 rota dosyaları (results/s1/) buradan okunur, koşu çıktıları results/<run_id>/'ye yazılır
+      - ./results:/app/results
+    restart: "no"
+
 volumes:
   kafka-data:
   clickhouse-data:

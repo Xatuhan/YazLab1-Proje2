@@ -216,9 +216,18 @@ Ayrıca şunları denetler: art arda iki koşu, geç kayıt, bozuk kayıt, koşu
 yazılması, hiçbir pencerenin iki kez yazılmaması ve `traffic.metrics` mesajının sözleşmedeki alan, sıra
 ve tiplere uyması.
 
-## Deneyler
+## Deneyler (`simulation/experiments.py`)
+Tek bir koşu (örnek: S2, tohum 1, adaptif; hız katsayısı 5 ile ~6 dakika):
 
-Hazırlanıyor.
+```powershell
+docker compose run --rm runner python -u simulation/runner.py --scenario S2 --seed 1 --mode adaptive
+```
+
+Koşunun kimliği `s2_adaptive_1` olur; Grafana'da üstteki "Koşu" listesinden seçilir. `runner`
+"deney" profilindedir: `docker compose up -d` onu başlatmaz, yalnızca `docker compose run` başlatır.
+S1 ve S2 koşuları `results/s1/s1_seed*.rou.xml` rota dosyalarını ister; bu dosyalar repoda değildir.
+
+
 
 ## Sık karşılaşılan sorunlar
 
