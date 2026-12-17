@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import re
 import time
 
 from sumolib import checkBinary
@@ -253,7 +255,21 @@ def resolve_run_settings(
     if speed_factor < 0:
         raise ValueError(f"speed_factor must be >= 0, got {speed_factor}")
 
+    raw_tag = getattr(args, "run_tag", None)
+    if raw_tag is None:
+        raw_tag = os.getenv("SIM_RUN_TAG")
     run_id = f"{scenario.lower()}_{mode}_{seed}"
+    if raw_tag:
+        tag = (
+            datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+            if raw_tag.strip().lower() == "auto"
+            else raw_tag.strip()
+        )
+        if not re.fullmatch(r"[A-Za-z0-9_.:-]+", tag):
+            raise ValueError(f"Invalid run tag {tag!r}; allowed characters: A-Za-z0-9_.:-")
+        run_id = f"{run_id}_{tag}"
+        if len(run_id) > 64:
+            raise ValueError(f"run_id {run_id!r} exceeds 64-character ClickHouse/Grafana limit")
     sumocfg_name = sim_cfg["sumocfg_pattern"].format(scenario=scenario.lower(), seed=seed)
     sumocfg_path = ROOT / sim_cfg["sumocfg_dir"] / sumocfg_name
     plans_path = ROOT / sim_cfg["plans_file"]
@@ -493,6 +509,12 @@ def run_simulation(
     log_interval: int = 300,
 ) -> dict[str, dict[str, float]]:
     """Run SUMO via TraCI, apply signal commands in adaptive mode, and publish telemetry."""
+    if settings.output_dir.is_dir() and any(settings.output_dir.iterdir()):
+        print(
+            f"[warning] {settings.output_dir} already exists; re-using run_id={settings.run_id!r} "
+            "can mix rows in ClickHouse. Pass --run-tag (or SIM_RUN_TAG=auto) for a unique run_id.",
+            flush=True,
+        )
     settings.output_dir.mkdir(parents=True, exist_ok=True)
     junctions = network_cfg["junctions"]
     cmd = build_sumo_command(settings, gui=gui)
@@ -624,6 +646,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--scenario", help="Scenario code from config/simulation.yaml (e.g. S1, S2, S3)")
     parser.add_argument("--seed", type=int, help="Scenario seed from config/simulation.yaml")
     parser.add_argument("--mode", help="Control mode from config/simulation.yaml (fixed or adaptive)")
+    parser.add_argument(
+        "--run-tag",
+        help="Optional suffix for run_id (e.g. 'auto' for UTC timestamp) to avoid ClickHouse collisions on re-runs",
+    )
     parser.add_argument("--speed-factor", type=float, help="Override simulation.speed_factor (0 disables sleep)")
     parser.add_argument("--kafka-bootstrap", help="Override Kafka bootstrap servers (else env/.env)")
     parser.add_argument("--topic-raw", help="Override raw telemetry topic name (else env/.env)")

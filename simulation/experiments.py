@@ -77,6 +77,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--skip-existing", action="store_true", help="Skip runs with existing non-empty outputs")
     parser.add_argument("--pause-seconds", type=float, default=0.0, help="Optional pause between runs")
     parser.add_argument("--log-interval", type=int, default=300, help="Forward --log-interval to runner.py")
+    parser.add_argument("--run-tag", help="Forward --run-tag (e.g. 'auto') to runner.py")
     parser.add_argument("--dry-run", action="store_true", help="Print run matrix without executing SUMO")
     return parser.parse_args()
 
@@ -123,6 +124,8 @@ def main() -> int:
             cmd.extend(["--speed-factor", os.environ["SIM_SPEED_FACTOR"]])
         if args.no_kafka:
             cmd.append("--no-kafka")
+        if args.run_tag:
+            cmd.extend(["--run-tag", args.run_tag])
 
         print(f"\n[{idx}/{len(matrix)}] START {run_id}", flush=True)
         run_start = time.monotonic()
