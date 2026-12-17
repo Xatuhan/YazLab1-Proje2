@@ -7,7 +7,7 @@
 - Demand: three `randomTrips` runs, seeds 1–3; 143 valid vehicles per seed
 - Demand endpoint pool: passenger edges within 250 m of the configured K1–K3 signal approaches; connecting streets remain available. The full network is still used for route finding.
 - Run length: 1800 seconds; simulation step: 1 second
-- Generator: `simulation/pendik_osm/generate_s1.bat`
+- Generator: `scripts/generate_s1.py` (or `simulation/pendik_osm/generate_s1.bat` on Windows), writing tracked routes to `simulation/demand/s1_seed{1..3}.rou.xml`
 
 The generator reports some unreachable directed edge pairs and discards those candidate trips. The generated route files contain no invalid routes. Re-running the generator produced byte-equivalent vehicle route lists for all three seeds; all endpoints were within the focused edge pools, and the three seeds differed from one another.
 
@@ -32,4 +32,4 @@ Use this as the S1 reference when selecting S3 thresholds. These are side-road-o
 
 ## Re-running
 
-From the repository root, activate `.venv` and run `simulation/pendik_osm/generate_s1.bat`. To refresh the side-road measurements, run `python scripts/measure_s1_side_roads.py` from the repository root.
+From the repository root, run `python scripts/generate_s1.py` (or `simulation/pendik_osm/generate_s1.bat` on Windows). To refresh the side-road measurements, run `python scripts/measure_s1_side_roads.py` from the repository root.

@@ -2,7 +2,7 @@
 <sumoConfiguration xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://sumo.dlr.de/xsd/sumoConfiguration.xsd">
   <input>
     <net-file value="osm_project.net.xml.gz" />
-    <route-files value="../../results/s1/s1_seed3.rou.xml,../demand/s3_flow.rou.xml" />
+    <route-files value="../demand/s1_seed3.rou.xml,../demand/s3_flow.rou.xml" />
   </input>
   <time>
     <begin value="0" />

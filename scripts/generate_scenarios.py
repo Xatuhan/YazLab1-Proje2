@@ -46,7 +46,7 @@ def write_sumocfg(code: str, seed: int, simulation: dict, flow_file: Path) -> Pa
     out_dir = ROOT / "results" / scenario
     out_dir.mkdir(parents=True, exist_ok=True)
     route_files = (
-        f"../../results/s1/s1_seed{seed}.rou.xml,"
+        f"../demand/s1_seed{seed}.rou.xml,"
         f"../demand/{flow_file.name}"
     )
     root = ET.Element(
@@ -113,9 +113,9 @@ def main() -> None:
     seeds = settings["simulation"]["seeds"]
 
     for seed in seeds:
-        s1_route = ROOT / "results" / "s1" / f"s1_seed{seed}.rou.xml"
+        s1_route = DEMAND_DIR / f"s1_seed{seed}.rou.xml"
         if not s1_route.is_file():
-            raise SystemExit(f"Missing {s1_route}; generate the S1 routes first.")
+            raise SystemExit(f"Missing {s1_route}; run scripts/generate_s1.py first.")
 
     for code, scenario in settings["scenarios"].items():
         validate_route(net, code, scenario["route_edges"])
