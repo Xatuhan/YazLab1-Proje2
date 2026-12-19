@@ -8,6 +8,77 @@ aktarılır, Spark Structured Streaming ile pencere tabanlı işlenir, ClickHous
 izlenir. Ayrı bir karar servisi eşik kurallarına göre sinyal planını seçer. Sabit zamanlı ve eşik tabanlı
 adaptif kontrol aynı senaryolarda karşılaştırılır.
 
+## Mimari
+
+```mermaid
+flowchart LR
+    subgraph SIM["Simülasyon"]
+        SUMO["SUMO 1.29<br/>Pendik, K1, K2, K3"]
+        RUN["runner<br/>(TraCI)"]
+        SUMO <-->|TraCI| RUN
+    end
+
+    subgraph K["Kafka (KRaft)"]
+        RAW[["traffic.raw"]]
+        MET[["traffic.metrics"]]
+        CMD[["signal.commands"]]
+        EVT[["signal.events"]]
+    end
+
+    SPARK["Spark Structured Streaming<br/>1 dk pencere, kavşak başına"]
+    DEC["decision<br/>eşik tabanlı karar servisi"]
+    CH[("ClickHouse<br/>traffic_raw, traffic_metrics,<br/>signal_events, kafka_rejected")]
+    GRA["Grafana<br/>salt okunur grafana_ro"]
+    ANA["analysis<br/>compare.py"]
+    FIG["Tablolar ve grafikler<br/>docs/report/figures"]
+
+    RUN -->|kavşak telemetrisi| RAW
+    RAW --> SPARK
+    SPARK --> MET
+    MET --> DEC
+    DEC -->|plan kararı| CMD
+    CMD --> RUN
+    RUN -->|uygulanan plan| EVT
+
+    RAW --> CH
+    MET --> CH
+    EVT --> CH
+    CH --> GRA
+    CH --> ANA
+    RUN -.->|tripinfo, summary<br/>traffic_metrics.csv| ANA
+    ANA --> FIG
+```
+
+- Servisler birbirini doğrudan çağırmaz; yalnızca dört Kafka topic'i üzerinden konuşur. Mesaj biçimi
+  [docs/sozlesme.md](docs/sozlesme.md)'dedir.
+- ClickHouse topic'leri kendi Kafka motoruyla okur; sözleşmeye uymayan mesajlar `kafka_rejected`
+  tablosuna yazılır, sessizce atılmaz. Spark aynı doğrulamayı kendi girişinde yapar.
+- Sabit modda karar servisi plan göndermez (`config/thresholds.yaml` > `enabled_modes`); koşucu
+  `signal.commands`'ı yalnızca adaptif modda dinler.
+- Grafana ve analiz ClickHouse'a yalnızca okuma yetkisi olan `grafana_ro` kullanıcısıyla bağlanır.
+
+## Kullanılan teknolojiler ve kütüphaneler
+
+Bütün imajlar ve paketler tam sürüme sabittir (`latest` yok); pip paketleri sha256 hash'iyle kurulur
+(`--require-hashes`).
+
+| Bileşen | Sürüm | Nerede, ne için |
+|---|---|---|
+| Docker Compose | Docker Desktop (WSL 2) | Bütün servisler tek `docker-compose.yml`'de |
+| Apache Kafka | 4.3.2 (`apache/kafka`, KRaft, tek düğüm) | Mesaj kuyruğu, 4 topic |
+| Apache Spark | 4.3.0, Scala 2.13, Java 17, Python 3.10 | Pencere hesabı (`streaming/`) |
+| spark-sql-kafka-0-10 | 4.3.0 | Spark'ın Kafka bağlayıcısı |
+| pandas, numpy, pyarrow | 2.3.3, 2.2.6, 25.0.1 | Spark imajında, `streaming/requirements.txt` |
+| ClickHouse | 26.8.55.16 | Zaman serisi deposu (`infra/clickhouse/`) |
+| Grafana | 13.3.2 | Dashboard (`dashboards/`) |
+| grafana-clickhouse-datasource | 4.25.0 | Grafana'nın ClickHouse eklentisi |
+| Python | 3.12 (`python:3.12-slim`, digest'e sabit) | runner, decision ve analysis imajları |
+| SUMO (eclipse-sumo, traci, sumolib) | 1.29.0 | Trafik simülasyonu (`simulation/`) |
+| confluent-kafka | 2.16.2 | runner ve decision'ın Kafka istemcisi |
+| PyYAML | 6.0.4 | Ayar dosyaları (`config/`) |
+| matplotlib | 3.10.8 (numpy 2.4.2, pillow 12.1.1 vb.) | Sonuç grafikleri (`analysis/requirements.txt`) |
+| OpenStreetMap | © OpenStreetMap katkıcıları, ODbL | Yol ağı (`simulation/pendik_osm/`) |
+
 ## Klasör yapısı
 
 | Klasör | İçerik |
@@ -19,7 +90,9 @@ adaptif kontrol aynı senaryolarda karşılaştırılır.
 | `dashboards/` | Grafana dashboard ve provisioning dosyaları |
 | `analysis/` | Sistem metrikleri sorguları ve sonuç analizi |
 | `config/` | Ağ, simülasyon ve eşik ayar dosyaları |
-| `docs/` | Rapor, mimari çizimi ve örnek veriler |
+| `scripts/` | Senaryo rotalarını üreten ve ölçen betikler |
+| `docs/` | Veri sözleşmesi, rapor bölümleri ve grafikleri (`docs/report/`), örnek veri |
+| `results/` | Koşu çıktıları ve analiz sonuçları (git dışı, koşu sırasında oluşur) |
 
 ## Kurulum
 
@@ -52,6 +125,9 @@ docker compose stop       # durdurur (veriler korunur)
 | `clickhouse-init` | Tabloları `infra/clickhouse/schema/*.sql`'den kurar, sonra kapanır | — |
 | `grafana` | Dashboard | `http://localhost:3000` (kullanıcı ve şifre `.env`'de) |
 | `spark` | Structured Streaming işi (`streaming/stream.py`); imaj ilk açılışta `streaming/Dockerfile`'dan derlenir | — |
+| `decision` | Eşik tabanlı karar servisi (`decision/service.py`): `traffic.metrics`'i okur, adaptif koşulara plan kararı yazar | — |
+| `runner` | SUMO koşucusu (`simulation/`); "deney" profilinde, yalnızca `docker compose run` ile başlar (bkz. Deneyler) | — |
+| `analysis` | Sonuç analizi (`analysis/compare.py`); "analiz" profilinde, yalnızca `docker compose run` ile başlar | — |
 
 Tüm portlar yalnızca `127.0.0.1`'e açılır; ağdaki başka bilgisayarlar erişemez. Her servisin
 bellek ve işlemci sınırı `docker-compose.yml` içindedir.
@@ -225,6 +301,14 @@ docker compose run --rm runner python -u simulation/runner.py --scenario S2 --se
 
 Koşunun kimliği `s2_adaptive_1` olur; Grafana'da üstteki "Koşu" listesinden seçilir. `runner`
 "deney" profilindedir: `docker compose up -d` onu başlatmaz, yalnızca `docker compose run` başlatır.
+
+Aynı kimlikle ikinci kez koşmak ClickHouse'ta eski ve yeni satırları karıştırır. Koşuyu tekrarlarken
+kimliğe bir etiket ekleyin (harf, rakam ve `_ . : -`); aşağıdaki koşunun kimliği `s2_adaptive_1_b2` olur:
+
+```powershell
+docker compose run --rm -e SIM_RUN_TAG=b2 runner python -u simulation/runner.py --scenario S2 --seed 1 --mode adaptive
+```
+
 S1 ve S2 koşularının kullandığı rota dosyaları repodadır (`simulation/demand/s1_seed*.rou.xml`,
 `scripts/generate_s1.py` üretir); koşudan önce ayrıca bir şey üretmek gerekmez.
 

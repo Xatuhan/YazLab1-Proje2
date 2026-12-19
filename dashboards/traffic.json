@@ -62,7 +62,7 @@
       "id": 2,
       "type": "stat",
       "title": "Kuyruk (araç, son pencere)",
-      "description": "Her kavşağın son pencerede ortalama kuyruğu (gelen tüm şeritlerde duran araç). Renk eşikleri GEÇİCİ: A'nın eşik dosyası gelince onunla aynı yapılacak.",
+      "description": "Her kavşağın son pencerede ortalama kuyruğu (gelen tüm şeritlerde duran araç). Renk eşikleri karar servisiyle aynı (config/thresholds.yaml): sarı orta yoğunluk (0,8 araç), kırmızı yüksek yoğunluk (1,5 araç). Karar servisi bir kavşağı kuyruk ya da bekleme eşiğinden biri aşılınca o seviyede sayar.",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "clickhouse"
@@ -120,11 +120,11 @@
               },
               {
                 "color": "yellow",
-                "value": 5
+                "value": 0.8
               },
               {
                 "color": "red",
-                "value": 10
+                "value": 1.5
               }
             ]
           },
@@ -153,7 +153,7 @@
       "id": 3,
       "type": "stat",
       "title": "Bekleme (sn, son pencere)",
-      "description": "Her kavşağın son pencerede ortalama toplam bekleme süresi: gelen şeritlerdeki araçların o anki bekleme sürelerinin toplamı.",
+      "description": "Her kavşağın son pencerede ortalama toplam bekleme süresi: gelen şeritlerdeki araçların o anki bekleme sürelerinin toplamı. Renk eşikleri karar servisiyle aynı (config/thresholds.yaml): sarı orta yoğunluk (18 sn), kırmızı yüksek yoğunluk (46 sn).",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
         "uid": "clickhouse"
@@ -200,8 +200,24 @@
           "decimals": 1,
           "min": 0,
           "color": {
-            "mode": "fixed",
-            "fixedColor": "text"
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 18
+              },
+              {
+                "color": "red",
+                "value": 46
+              }
+            ]
           },
           "noValue": "veri yok"
         },
@@ -217,7 +233,7 @@
         },
         "orientation": "horizontal",
         "textMode": "value_and_name",
-        "colorMode": "none",
+        "colorMode": "background",
         "graphMode": "none",
         "justifyMode": "center",
         "wideLayout": true,
