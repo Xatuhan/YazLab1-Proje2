@@ -96,6 +96,8 @@ services:
     volumes:
       - clickhouse-data:/var/lib/clickhouse
       - ./infra/clickhouse/users.d/grafana_ro.xml:/etc/clickhouse-server/users.d/grafana_ro.xml:ro
+      # Analiz sorguları (analysis/*.sql), clickhouse-client --queries-file ile çalıştırılır
+      - ./analysis:/analysis:ro
     healthcheck:
       # clickhouse-client kullanıcı adını ve şifreyi CLICKHOUSE_USER / CLICKHOUSE_PASSWORD ortam
       # değişkenlerinden kendisi okur; şifre komut satırına (süreç listesine) yazılmaz.

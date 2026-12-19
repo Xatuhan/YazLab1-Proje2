@@ -227,6 +227,34 @@ Koşunun kimliği `s2_adaptive_1` olur; Grafana'da üstteki "Koşu" listesinden 
 "deney" profilindedir: `docker compose up -d` onu başlatmaz, yalnızca `docker compose run` başlatır.
 S1 ve S2 koşuları `results/s1/s1_seed*.rou.xml` rota dosyalarını ister; bu dosyalar repoda değildir.
 
+### Sistem metrikleri (`analysis/system_metrics.sql`)
+
+Koşular bittikten sonra ClickHouse'taki verilerden akış hızını, sürekliliği ve gecikmeyi hesaplar.
+Hangi koşuların hesaplanacağı `--param_runs` ile düzenli ifade olarak verilir; aşağıdaki 18 deney
+koşusunu seçer (`'^s2_'` yalnız S2'yi):
+
+```powershell
+docker compose exec clickhouse clickhouse-client --database traffic --queries-file /analysis/system_metrics.sql --param_runs='^s[123]_(fixed|adaptive)_[0-9]+' --format PrettyCompactMonoBlock
+```
+
+| Tablo | Ne gösterir |
+|---|---|
+| 1. Akış hızı | Koşu başına ham kayıt, saniyede kayıt, beklenen kayda göre tamlık (%) |
+| 2. Süreklilik, ham | `seq` boşlukları ve tekrarları, kavşak başına kaydı olmayan simülasyon saniyeleri |
+| 3. Süreklilik, pencere | Gelmeyen, iki kez gelen ve eksik kayıtlı pencereler; dakikada pencere |
+| 4. Gecikme, koşu başına | Ham kaydın ClickHouse'a aktarımı, işleme ve uçtan uca gecikme (ms): ortalama, p50, p95, en yüksek |
+| 5. Mod başına | Sabit ve adaptif modun akış hızı ve gecikmesi, bütün ölçümler üzerinden |
+| 6. Reddedilen mesajlar | `kafka_rejected`'daki bozuk mesajlar, topic başına |
+
+Okurken bilinmesi gerekenler:
+
+- Koşunun ilk ve son penceresi kısmidir (simülasyon saniyesi 1–1800: ilk pencerede 59, `[1800,1860)`
+  penceresinde 1 kayıt). Bunlar "kısmi pencere" diye ayrı sayılır; kesinti, "iç eksik pencere"dir.
+- İşleme gecikmesi pencere süresini de içerir: 60 simülasyon saniyesi, hız katsayısı 5 ile ~12 gerçek
+  saniye. Koşunun son iki penceresi yeni kayıt gelmediği için 30 sn süre aşımıyla yazılır; en yüksek
+  değeri bunlar belirler, p50/p95 koşu ortasındaki gecikmeyi gösterir.
+- Uçtan uca gecikme yalnızca adaptif koşularda, plan değiştiğinde oluşur.
+
 
 
 ## Sık karşılaşılan sorunlar
