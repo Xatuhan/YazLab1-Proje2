@@ -225,7 +225,8 @@ docker compose run --rm runner python -u simulation/runner.py --scenario S2 --se
 
 Koşunun kimliği `s2_adaptive_1` olur; Grafana'da üstteki "Koşu" listesinden seçilir. `runner`
 "deney" profilindedir: `docker compose up -d` onu başlatmaz, yalnızca `docker compose run` başlatır.
-S1 ve S2 koşuları `results/s1/s1_seed*.rou.xml` rota dosyalarını ister; bu dosyalar repoda değildir.
+S1 ve S2 koşularının kullandığı rota dosyaları repodadır (`simulation/demand/s1_seed*.rou.xml`,
+`scripts/generate_s1.py` üretir); koşudan önce ayrıca bir şey üretmek gerekmez.
 
 ### Sistem metrikleri (`analysis/system_metrics.sql`)
 

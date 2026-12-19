@@ -284,7 +284,7 @@ services:
       HOME: /tmp
     volumes:
       - ./config:/app/config:ro
-      # S1 rota dosyaları (results/s1/) buradan okunur, koşu çıktıları results/<run_id>/'ye yazılır
+      # Koşu çıktıları results/<run_id>/'ye yazılır (rota dosyaları imajdaki simulation/demand/'dadır)
       - ./results:/app/results
     restart: "no"
 
