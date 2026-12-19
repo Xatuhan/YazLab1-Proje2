@@ -138,7 +138,9 @@ listesinden koşu seçilir.
   koşudan üretilmiştir; girdi `docs/report/figures/traffic_metrics_b18.csv`, çıktılar aynı klasörde.
   Aynı komut bu CSV'den aynı tabloları baytı baytına yeniden üretir. Senaryo × mod için üç
   tohumun ortalaması, adaptifin sabite göre yüzde değişimi, tablolar (CSV, Markdown) ve grafikler
-  (PNG). Tek bağımlılık matplotlib `3.10.8`; bütün paketler sha256 hash'iyle sabit. ClickHouse'a
+  (PNG). SUMO'nun ortalamaları yalnızca yolculuğunu bitiren araçlardan hesaplandığı için betik ayrıca
+  **aynı araçları** karşılaştırır: aynı tohumun iki modunda da yolculuğunu bitiren araçlar, koşuların
+  `tripinfo.xml` dosyalarından kimlikle eşleştirilir (`trafik_ayni_araclar.csv`). Tek bağımlılık matplotlib `3.10.8`; bütün paketler sha256 hash'iyle sabit. ClickHouse'a
   `grafana_ro` ile bağlanır. Bozuk ya da tekrarlanan satırda satır numarasıyla durur; sessizce
   atlanan satır yoktur.
 

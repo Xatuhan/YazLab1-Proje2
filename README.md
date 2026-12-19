@@ -344,28 +344,44 @@ Okurken bilinmesi gerekenler:
 
 Sabit ve adaptif kontrolü karşılaştıran tabloları ve grafikleri üretir:
 
-- **Trafik:** `analysis/data/traffic_metrics.csv`'den (koşu başına SUMO sonuçları) senaryo × mod için
-  tohumların ortalaması ve adaptifin sabite göre yüzde değişimi. Bekleme, yolculuk süresi, kuyruk ve
-  duruşta azalış; geçen araç ve hızda artış iyileşmedir.
+- **Trafik:** koşu başına SUMO sonuçlarından (`simulation/traffic_metrics.py` çıktısı) senaryo × mod
+  için tohumların ortalaması ve adaptifin sabite göre yüzde değişimi. Bekleme, yolculuk süresi, kuyruk
+  ve duruşta azalış; geçen araç ve hızda artış iyileşmedir.
+- **Aynı araçlar:** trafik ortalamaları yalnızca yolculuğunu bitiren araçlardandır; adaptif mod daha
+  çok aracı bitirince ortalama yanıltabilir. Bu yüzden aynı tohumun iki modunda da yolculuğunu bitiren
+  araçlar, koşuların `tripinfo.xml` dosyalarından kimlikle eşleştirilip ayrıca karşılaştırılır.
 - **Sistem:** yukarıdaki sistem metrikleri sorguları, ClickHouse'tan.
 
 Docker içinde çalışır; bilgisayara Python paketi kurulmaz. Tek bağımlılık matplotlib; sürümler ve
 sha256 hash'leri `analysis/requirements.txt`'te sabit. ClickHouse'a salt okunur `grafana_ro`
 kullanıcısıyla bağlanır. İlk çalıştırmada imaj derlenir (~400 MB).
 
+Rapordaki tablo ve grafikler (`docs/report/figures/`) 18 `_b18` koşusundan şu komutla üretildi:
+
 ```powershell
-docker compose run --rm analysis --cikti docs/report/figures
+docker compose run --rm analysis --trafik docs/report/figures/traffic_metrics_b18.csv --cikti docs/report/figures --kosular '_b18$'
+```
+
+Sistem metrikleri için koşuların ClickHouse'ta, aynı araçlar için `results/<run_id>/tripinfo.xml`'de
+olması gerekir. Yalnız trafik tabloları (ClickHouse ve `results/` olmadan):
+
+```powershell
+docker compose run --rm analysis --trafik docs/report/figures/traffic_metrics_b18.csv --kosular '_b18$' --sistem-yok --ayni-arac-yok
 ```
 
 | Seçenek | Ne yapar |
 |---|---|
-| `--trafik <dosya>` | Trafik CSV'si (varsayılan `analysis/data/traffic_metrics.csv`) |
+| `--trafik <dosya>` | Trafik CSV'si (varsayılan `analysis/data/traffic_metrics.csv`, A'nın koşuları) |
 | `--cikti <klasör>` | Çıktı klasörü (varsayılan `results/analiz`, git dışı) |
 | `--kosular '<desen>'` | Hangi koşular, düzenli ifade (varsayılan 18 deney koşusu; `'^s2_'` yalnız S2) |
 | `--sistem-yok` | ClickHouse'a bağlanmaz, yalnız trafik tabloları |
+| `--tripinfo <klasör>` | Koşu klasörlerinin yeri, aynı araçlar için (varsayılan `results`) |
+| `--ayni-arac-yok` | Aynı araçlar karşılaştırmasını yapmaz |
 
-Çıktılar: `sonuclar.md` (bütün tablolar), `trafik_karsilastirma.csv`, `sistem_*.csv`, gösterge başına
-`trafik_*.png` (senaryo başına sabit/adaptif çubukları, noktalar tek tek tohumlar) ve `sistem_gecikme.png`.
+Çıktılar: `sonuclar.md` (bütün tablolar), `trafik_karsilastirma.csv`, `trafik_ayni_araclar.csv` (ve
+tohum başına `trafik_ayni_araclar_tohum.csv`), `sistem_*.csv`, gösterge başına `trafik_*.png` (senaryo
+başına sabit/adaptif çubukları, noktalar tek tek tohumlar) ve `sistem_gecikme.png`. Bir tohumun
+`tripinfo.xml`'i yoksa o tohum adıyla uyarı verilerek atlanır; bozuk XML ya da değerde betik durur.
 Trafik CSV'sindeki ve ClickHouse'taki koşular aynı değilse betik uyarır: sistem metrikleri yalnızca
 Kafka'dan geçen koşular için vardır. Bozuk ya da tekrarlanan satırda satır numarasıyla durur.
 
