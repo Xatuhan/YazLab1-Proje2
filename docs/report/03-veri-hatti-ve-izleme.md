@@ -133,11 +133,51 @@ listesinden koşu seçilir.
   p95, en yüksek). Koşunun ilk ve son penceresi kısmidir (simülasyon saniyesi `1–1800`: ilk pencerede
   `59`, `[1800, 1860)` penceresinde `1` kayıt); bunlar kesinti sayılmaz, "kısmi pencere" diye ayrı
   sayılır.
-- **Sonuç analizi** (`analysis/compare.py`, Docker'da): SUMO çıktılarından üretilen trafik CSV'si
-  (`analysis/data/traffic_metrics.csv`) ve ClickHouse'taki sistem metrikleri. Senaryo × mod için üç
+- **Sonuç analizi** (`analysis/compare.py`, Docker'da): SUMO çıktılarından `simulation/traffic_metrics.py`
+  ile üretilen trafik CSV'si ve ClickHouse'taki sistem metrikleri. Rapordaki grafikler 3.6'daki 18
+  koşudan üretilmiştir; girdi `docs/report/figures/traffic_metrics_b18.csv`, çıktılar aynı klasörde.
+  Aynı komut bu CSV'den aynı tabloları baytı baytına yeniden üretir. Senaryo × mod için üç
   tohumun ortalaması, adaptifin sabite göre yüzde değişimi, tablolar (CSV, Markdown) ve grafikler
   (PNG). Tek bağımlılık matplotlib `3.10.8`; bütün paketler sha256 hash'iyle sabit. ClickHouse'a
   `grafana_ro` ile bağlanır. Bozuk ya da tekrarlanan satırda satır numarasıyla durur; sessizce
   atlanan satır yoktur.
+
+## 3.6 Ölçülen sistem başarımı (18 koşu)
+
+Üç senaryo × iki mod × üç tohum = `18` koşu, bütün zincirden (koşucu → Kafka → Spark → ClickHouse
+→ karar servisi → koşucu) geçirildi. Koşu kimlikleri `_b18` ekini taşır (`s1_fixed_1_b18` …);
+her koşu `1800` simülasyon saniyesi, hız katsayısı `5` ile ~`361` gerçek saniye sürdü. Kaynak:
+`docs/report/figures/sistem_*.csv`, `sistem_gecikme.png`.
+
+| Ölçüm | Sabit (9 koşu) | Adaptif (9 koşu) |
+|---|---|---|
+| Akış hızı (kayıt/sn) | `14,95` | `14,96` |
+| Aktarım gecikmesi p50 / p95 (ms) | `532` / `995` | `532` / `993` |
+| İşleme gecikmesi, tam pencere, p50 / p95 (sn) | `15,1` / `16,2` | `15,0` / `16,0` |
+| Plan değişimi | `0` | `13` |
+| Uçtan uca gecikme p50 / p95 (sn) | oluşmaz | `14,4` / `14,6` |
+
+- **Tamlık:** Her koşuda beklenen `5400` ham kaydın (`3` kavşak × `1800` sn) hepsi geldi; eksik ya da
+  tekrarlanan `seq` `0`, kaydı olmayan simülasyon saniyesi `0`. Her koşuda `93` pencere (kavşak başına
+  `31`); gelmeyen, iki kez gelen ya da içi eksik pencere `0`; reddedilen mesaj `0`. Akış hızı
+  kuramsal değere (`3` kavşak × `5` = `15` kayıt/sn) eşittir; aradaki fark koşunun açılış süresidir.
+- **Aktarım:** Ham kaydın üretilmesinden ClickHouse'a yazılmasına kadar en yüksek değer `1,58` sn.
+  Bu değeri büyük ölçüde ClickHouse'un Kafka'dan toplu okuma süresi (`1000` ms) belirler.
+- **İşleme gecikmesi neden ~15 sn:** Bir pencere ancak bittiğinde ve gecikme payı geçtiğinde
+  yazılabilir: `60 + 5 = 65` simülasyon saniyesi, hız katsayısı `5` ile `13` gerçek saniye. Buna
+  Spark tetik aralığı (en çok `2` sn) ve ClickHouse'un toplu okuması (`500` ms) eklenir. Yani
+  gecikmenin çoğu pencere tasarımından gelir; Spark'ın hesap süresi küçüktür. İstisna koşunun
+  sonudur: `[1740, 1800)` penceresi tam (`60` kayıt) olduğu hâlde onu kapatacak `1805`. saniyeden
+  sonraki kayıt hiç gelmez; pencere koşu sonu süre aşımıyla (`30` sn) kapanır ve işleme gecikmesi
+  `45–47` sn olur. Tek kayıtlı `[1800, 1860)` penceresi de aynı yolla `33–35` sn'de çıkar. Bu iki
+  pencere dışında 18 koşudaki en yüksek işleme gecikmesi `16,5` sn'dir. Tablodaki tam pencere p95'i
+  süre aşımıyla kapanan pencereyi de içerir; bu, tam pencerelerin ~%3'ü (`29`'da `1`) olduğu için
+  yüzde 95'lik dilimi değiştirmez.
+- **Uçtan uca:** Kararın dayandığı penceredeki ilk kaydın üretilmesinden planın simülasyonda
+  uygulanmasına kadar. İşleme gecikmesinden biraz kısadır: karar servisi göstergeyi doğrudan
+  Kafka'dan okur, işleme gecikmesi ise ClickHouse'un toplu okumasını da içerir. Planın uygulandığı
+  simülasyon anı bu gecikme kadar (~`72` simülasyon saniyesi) pencerenin başından sonradır:
+  `[720, 780)` penceresine dayanan komutlar `791–793`., `[840, 900)` penceresine dayananlar
+  `910–913`. saniyede uygulandı.
 
 Deney sonuçları ve tartışma ayrı bir bölümde, bu araçların ürettiği tablo ve grafiklerle verilir.
