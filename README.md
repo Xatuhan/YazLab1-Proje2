@@ -255,6 +255,35 @@ Okurken bilinmesi gerekenler:
   değeri bunlar belirler, p50/p95 koşu ortasındaki gecikmeyi gösterir.
 - Uçtan uca gecikme yalnızca adaptif koşularda, plan değiştiğinde oluşur.
 
+### Sonuç analizi (`analysis/compare.py`)
+
+Sabit ve adaptif kontrolü karşılaştıran tabloları ve grafikleri üretir:
+
+- **Trafik:** `analysis/data/traffic_metrics.csv`'den (koşu başına SUMO sonuçları) senaryo × mod için
+  tohumların ortalaması ve adaptifin sabite göre yüzde değişimi. Bekleme, yolculuk süresi, kuyruk ve
+  duruşta azalış; geçen araç ve hızda artış iyileşmedir.
+- **Sistem:** yukarıdaki sistem metrikleri sorguları, ClickHouse'tan.
+
+Docker içinde çalışır; bilgisayara Python paketi kurulmaz. Tek bağımlılık matplotlib; sürümler ve
+sha256 hash'leri `analysis/requirements.txt`'te sabit. ClickHouse'a salt okunur `grafana_ro`
+kullanıcısıyla bağlanır. İlk çalıştırmada imaj derlenir (~400 MB).
+
+```powershell
+docker compose run --rm analysis --cikti docs/report/figures
+```
+
+| Seçenek | Ne yapar |
+|---|---|
+| `--trafik <dosya>` | Trafik CSV'si (varsayılan `analysis/data/traffic_metrics.csv`) |
+| `--cikti <klasör>` | Çıktı klasörü (varsayılan `results/analiz`, git dışı) |
+| `--kosular '<desen>'` | Hangi koşular, düzenli ifade (varsayılan 18 deney koşusu; `'^s2_'` yalnız S2) |
+| `--sistem-yok` | ClickHouse'a bağlanmaz, yalnız trafik tabloları |
+
+Çıktılar: `sonuclar.md` (bütün tablolar), `trafik_karsilastirma.csv`, `sistem_*.csv`, gösterge başına
+`trafik_*.png` (senaryo başına sabit/adaptif çubukları, noktalar tek tek tohumlar) ve `sistem_gecikme.png`.
+Trafik CSV'sindeki ve ClickHouse'taki koşular aynı değilse betik uyarır: sistem metrikleri yalnızca
+Kafka'dan geçen koşular için vardır. Bozuk ya da tekrarlanan satırda satır numarasıyla durur.
+
 
 
 ## Sık karşılaşılan sorunlar

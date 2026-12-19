@@ -288,6 +288,34 @@ services:
       - ./results:/app/results
     restart: "no"
 
+  # Sonuç analizi: sabit/adaptif karşılaştırma tabloları ve grafikleri (README > Deneyler).
+  # "analiz" profilinde; yalnızca `docker compose run --rm analysis …` ile çalışır.
+  # ClickHouse'a salt okunur grafana_ro kullanıcısıyla bağlanır; tam yetkili şifre verilmez.
+  analysis:
+    build:
+      context: .
+      dockerfile: analysis/Dockerfile
+    image: yazlab-trafik/analysis:py3.12
+    profiles: ["analiz"]
+    mem_limit: 1g
+    cpus: 1
+    user: "1000:1000"
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    environment:
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:?.env eksik}
+      CLICKHOUSE_RO_USER: grafana_ro
+      CLICKHOUSE_RO_PASSWORD: ${CLICKHOUSE_GRAFANA_PASSWORD:?.env eksik}
+    volumes:
+      - ./analysis:/app/analysis:ro
+      # Girdi olarak koşu çıktıları ve varsayılan çıktı klasörü (results/analiz)
+      - ./results:/app/results
+      # Rapor için çıktı yeri (--cikti docs/report/figures)
+      - ./docs/report/figures:/app/docs/report/figures
+    restart: "no"
+
 volumes:
   kafka-data:
   clickhouse-data:
