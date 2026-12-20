@@ -2,7 +2,7 @@
 
 Bu bölümdeki bütün sayılar `docs/report/figures/` klasöründeki tablolardan gelir. Tablolar
 `analysis/compare.py` ile `traffic_metrics_b18.csv`'den (SUMO çıktıları) ve ClickHouse'taki sistem
-metriklerinden üretilmiştir; aynı komut aynı tabloları yeniden üretir (bkz. 5.5).
+metriklerinden üretilmiştir; aynı komut aynı tabloları yeniden üretir (bkz. 5.6).
 
 ## 6.1 Deney düzeni
 
@@ -109,7 +109,7 @@ modun değerleri burada da iyimserdir; aynı araçlar üzerinden karşılaştır
 
 ## 6.4 Sistem başarımı ve kontrolün tepki süresi
 
-Bölüm 5.6'daki ölçümler: 18 koşuda kayıp, tekrar ve reddedilen mesaj `0`; aktarım p50 `0,53` sn;
+Bölüm 5.7'deki ölçümler: 18 koşuda kayıp, tekrar ve reddedilen mesaj `0`; aktarım p50 `0,53` sn;
 işleme p50 `15,0` sn; uçtan uca p50 `14,4` sn.
 
 ![Sistem gecikmesi](figures/sistem_gecikme.png)
