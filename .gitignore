@@ -13,3 +13,9 @@ certs/
 
 # Simülasyon çıktıları (büyük dosyalar; yalnızca özet CSV commit'lenir)
 results/
+
+# SUMO yerel çıktıları (simulation/pendik_osm altında üretilir)
+simulation/pendik_osm/edgeData.xml
+simulation/pendik_osm/osm_project.stats.xml
+simulation/pendik_osm/osm_project.tripinfos.xml
+simulation/pendik_osm/osm.passenger.rou.xml

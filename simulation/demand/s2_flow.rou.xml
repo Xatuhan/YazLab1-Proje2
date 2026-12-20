@@ -1,0 +1,5 @@
+<?xml version='1.0' encoding='utf-8'?>
+<routes>
+  <route id="s2_flow_route" edges="173490331 173490327#1 173490327#3 173490327#4 880759187#0 880759187#1 860709474#0" />
+  <flow id="s2_mainline" type="veh_passenger" route="s2_flow_route" begin="600" end="1200" period="2.0" departLane="best" departSpeed="max" />
+</routes>

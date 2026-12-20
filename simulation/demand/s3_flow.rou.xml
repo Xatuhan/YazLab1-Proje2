@@ -1,0 +1,5 @@
+<?xml version='1.0' encoding='utf-8'?>
+<routes>
+  <route id="s3_flow_route" edges="213280366#2 -653978200#0 -860709483#0 213268474#0 213268474#1 880759187#0" />
+  <flow id="s3_k2_side_road" type="veh_passenger" route="s3_flow_route" begin="600" end="1200" period="2.0" departLane="best" departSpeed="max" />
+</routes>

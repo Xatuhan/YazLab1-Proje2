@@ -1,0 +1,11 @@
+.git
+.venv
+__pycache__
+*.pyc
+.env
+results
+docs
+scripts
+certs/
+docker-compose.override.yml
+.claude/
