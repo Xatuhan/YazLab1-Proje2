@@ -6,3 +6,6 @@ __pycache__
 results
 docs
 scripts
+certs/
+docker-compose.override.yml
+.claude/

@@ -22,6 +22,7 @@ levels:
 rules:
   consecutive_high_windows: 2
   min_control_interval_seconds: 180 # At least two full 90s signal cycles between plan changes.
+  min_window_record_fraction: 0.5 # Ignore trailing/partial windows (e.g., 1-record [1800, 1860)).
   enabled_modes: [adaptive] # Fixed runs never receive signal.commands.
 
 hysteresis:

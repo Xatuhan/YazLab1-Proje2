@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import time
@@ -14,6 +16,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 SIMULATION_CONFIG = ROOT / "config" / "simulation.yaml"
 RUNNER_SCRIPT = ROOT / "simulation" / "runner.py"
+RUN_TAG_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]+$")
+MAX_RUN_ID_LENGTH = 64
 
 
 def load_simulation_config() -> dict:
@@ -21,11 +25,28 @@ def load_simulation_config() -> dict:
         return yaml.safe_load(stream)["simulation"]
 
 
+def resolve_run_tag(cli_tag: str | None) -> str | None:
+    """Resolve and validate --run-tag / SIM_RUN_TAG once per batch ('auto' -> single UTC timestamp)."""
+    raw_tag = cli_tag if cli_tag is not None else os.getenv("SIM_RUN_TAG")
+    if raw_tag is None or not raw_tag.strip():
+        return None
+    stripped = raw_tag.strip()
+    tag = (
+        datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+        if stripped.lower() == "auto"
+        else stripped
+    )
+    if not RUN_TAG_PATTERN.fullmatch(tag):
+        raise ValueError(f"Invalid run tag {tag!r}; allowed characters: A-Za-z0-9_.:-")
+    return tag
+
+
 def build_run_matrix(
     sim_cfg: dict,
     scenarios: list[str] | None,
     modes: list[str] | None,
     seeds: list[int] | None,
+    run_tag: str | None = None,
 ) -> list[tuple[str, str, int, str]]:
     """Build ordered (scenario, mode, seed, run_id) tuples from config and optional filters."""
     allowed_scenarios = [str(s).upper() for s in sim_cfg["scenarios"]]
@@ -50,7 +71,12 @@ def build_run_matrix(
     for scenario in chosen_scenarios:
         for mode in chosen_modes:
             for seed in chosen_seeds:
-                run_id = f"{scenario.lower()}_{mode}_{seed}"
+                base_id = f"{scenario.lower()}_{mode}_{seed}"
+                run_id = f"{base_id}_{run_tag}" if run_tag else base_id
+                if len(run_id) > MAX_RUN_ID_LENGTH:
+                    raise ValueError(
+                        f"run_id {run_id!r} exceeds {MAX_RUN_ID_LENGTH}-character ClickHouse/Grafana limit"
+                    )
                 matrix.append((scenario, mode, seed, run_id))
     return matrix
 
@@ -86,7 +112,14 @@ def main() -> int:
     args = parse_args()
     sim_cfg = load_simulation_config()
     results_root = ROOT / sim_cfg["results_dir"]
-    matrix = build_run_matrix(sim_cfg, args.scenarios, args.modes, args.seeds)
+    run_tag = resolve_run_tag(args.run_tag)
+    matrix = build_run_matrix(
+        sim_cfg,
+        args.scenarios,
+        args.modes,
+        args.seeds,
+        run_tag=run_tag,
+    )
 
     print(f"Experiment matrix: {len(matrix)} run(s)", flush=True)
     for idx, (scenario, mode, seed, run_id) in enumerate(matrix, start=1):
@@ -124,8 +157,8 @@ def main() -> int:
             cmd.extend(["--speed-factor", os.environ["SIM_SPEED_FACTOR"]])
         if args.no_kafka:
             cmd.append("--no-kafka")
-        if args.run_tag:
-            cmd.extend(["--run-tag", args.run_tag])
+        if run_tag:
+            cmd.extend(["--run-tag", run_tag])
 
         print(f"\n[{idx}/{len(matrix)}] START {run_id}", flush=True)
         run_start = time.monotonic()

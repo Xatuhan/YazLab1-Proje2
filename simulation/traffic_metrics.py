@@ -92,7 +92,7 @@ def parse_summary(path: Path, expected_duration_s: int, step_length_s: float) ->
     }
 
 
-def collect_metrics(sim_cfg: dict, results_root: Path) -> list[dict[str, object]]:
+def collect_metrics(sim_cfg: dict, results_root: Path, run_tag: str | None = None) -> list[dict[str, object]]:
     """Collect one metric row for every (scenario, mode, seed) run in the 18-run matrix."""
     expected_duration_s = int(sim_cfg["duration_seconds"])
     step_length_s = float(sim_cfg["step_length_seconds"])
@@ -102,7 +102,8 @@ def collect_metrics(sim_cfg: dict, results_root: Path) -> list[dict[str, object]
     for scenario in sim_cfg["scenarios"]:
         for mode in sim_cfg["modes"]:
             for seed in sim_cfg["seeds"]:
-                run_id = f"{str(scenario).lower()}_{str(mode).lower()}_{int(seed)}"
+                base_id = f"{str(scenario).lower()}_{str(mode).lower()}_{int(seed)}"
+                run_id = f"{base_id}_{run_tag}" if run_tag else base_id
                 run_dir = results_root / run_id
                 try:
                     trip_metrics = parse_tripinfo(run_dir / "tripinfo.xml")
@@ -144,6 +145,7 @@ def write_csv(rows: list[dict[str, object]], output_path: Path) -> None:
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--results-dir", type=Path, help="Override results directory from config/simulation.yaml")
+    parser.add_argument("--run-tag", help="Optional suffix appended to run_id directories (e.g. b18)")
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT, help="Output CSV path")
     return parser.parse_args()
 
@@ -152,7 +154,7 @@ def main() -> int:
     args = parse_args()
     sim_cfg = load_simulation_config()
     results_root = args.results_dir or (ROOT / sim_cfg["results_dir"])
-    rows = collect_metrics(sim_cfg, results_root)
+    rows = collect_metrics(sim_cfg, results_root, run_tag=args.run_tag)
     write_csv(rows, args.output)
     print(f"Wrote {len(rows)} row(s) to {args.output}", flush=True)
     for row in rows:

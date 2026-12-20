@@ -5,6 +5,7 @@ import argparse
 from collections import defaultdict
 from dataclasses import dataclass
 import json
+import math
 import os
 from pathlib import Path
 import signal
@@ -165,6 +166,7 @@ class DecisionEngine:
         thresholds_cfg: dict,
         known_junctions: set[str],
         mode_override: str | None = None,
+        sample_interval_seconds: float = 1.0,
     ) -> None:
         self._levels = thresholds_cfg["levels"]
         rules = thresholds_cfg["rules"]
@@ -173,8 +175,10 @@ class DecisionEngine:
 
         self._known_junctions = known_junctions
         self._mode_override = mode_override
+        self._sample_interval_s = float(sample_interval_seconds)
         self._consecutive_high = int(rules["consecutive_high_windows"])
         self._min_interval_s = float(rules["min_control_interval_seconds"])
+        self._min_record_fraction = float(rules.get("min_window_record_fraction", 0.0))
         self._enabled_modes = {m.lower() for m in rules["enabled_modes"]}
 
         ret = hysteresis["return_to_normal"]
@@ -229,6 +233,20 @@ class DecisionEngine:
         avg_speed = payload.get("avg_speed")
         avg_occ = payload.get("avg_occupancy")
         min_produced_at = payload.get("min_produced_at")
+        record_count = payload.get("record_count")
+
+        if record_count is not None and self._min_record_fraction > 0 and self._sample_interval_s > 0:
+            window_duration = window_end - window_start
+            expected_records = window_duration / self._sample_interval_s if window_duration > 0 else 0.0
+            min_records = max(1, math.ceil(expected_records * self._min_record_fraction))
+            if int(record_count) < min_records:
+                print(
+                    f"[decision] run_id={run_id} junction={junction_id} "
+                    f"window=[{window_start:.0f},{window_end:.0f}) "
+                    f"record_count={int(record_count)} < min_records={min_records} -> SKIP partial window",
+                    flush=True,
+                )
+                return None, None
 
         level = classify_density(avg_queue=avg_queue, avg_waiting=avg_waiting, levels_cfg=self._levels)
         state = self._get_state(run_id, junction_id)
@@ -425,10 +443,12 @@ def main() -> int:
     sim_yaml = load_yaml(SIMULATION_CONFIG)
 
     known_junctions = set(network_cfg["junctions"].keys())
+    sample_interval_seconds = float(sim_yaml.get("telemetry", {}).get("raw_sample_interval_seconds", 1.0))
     engine = DecisionEngine(
         thresholds_cfg=thresholds_cfg,
         known_junctions=known_junctions,
         mode_override=args.mode,
+        sample_interval_seconds=sample_interval_seconds,
     )
 
     if args.input_file is not None:
