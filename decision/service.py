@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import argparse
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import math
 import os
@@ -30,6 +30,8 @@ class JunctionState:
     recovery_streak: int = 0
     last_change_sim_time: float | None = None
     last_level: str = "low"
+    last_window_end: float | None = None
+    seen_windows: set[tuple[float, float]] = field(default_factory=set)
 
 
 class CommandKafkaPublisher:
@@ -228,6 +230,14 @@ class DecisionEngine:
 
         window_start = float(payload["window_start"])
         window_end = float(payload["window_end"])
+        if window_end <= window_start:
+            print(
+                f"[decision] ignoring invalid window bounds [{window_start},{window_end}) "
+                f"for run_id={run_id} junction={junction_id}",
+                flush=True,
+            )
+            return None, None
+
         avg_queue = float(payload["avg_queue"])
         avg_waiting = float(payload["avg_waiting"])
         avg_speed = payload.get("avg_speed")
@@ -248,8 +258,30 @@ class DecisionEngine:
                 )
                 return None, None
 
-        level = classify_density(avg_queue=avg_queue, avg_waiting=avg_waiting, levels_cfg=self._levels)
         state = self._get_state(run_id, junction_id)
+        window_key = (round(window_start, 3), round(window_end, 3))
+        if window_key in state.seen_windows:
+            print(
+                f"[decision] run_id={run_id} junction={junction_id} "
+                f"window=[{window_start:.0f},{window_end:.0f}) -> SKIP duplicate window",
+                flush=True,
+            )
+            return None, None
+        if state.last_window_end is not None and window_end <= state.last_window_end + 1e-6:
+            print(
+                f"[decision] run_id={run_id} junction={junction_id} "
+                f"window=[{window_start:.0f},{window_end:.0f}) <= last_window_end={state.last_window_end:.0f} "
+                "-> SKIP out-of-order window",
+                flush=True,
+            )
+            return None, None
+        if state.last_window_end is not None and abs(window_start - state.last_window_end) > 1e-6:
+            state.high_streak = 0
+            state.recovery_streak = 0
+
+        state.seen_windows.add(window_key)
+        state.last_window_end = window_end
+        level = classify_density(avg_queue=avg_queue, avg_waiting=avg_waiting, levels_cfg=self._levels)
         state.last_level = level
 
         mode = extract_run_mode(run_id, self._mode_override)

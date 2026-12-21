@@ -52,7 +52,7 @@ Her üç sinyalize kavşak (`K1`, `K2`, `K3`) için `normal`, `anayol` ve `yanyo
    Yükseltme (`>= 1.5` veya `>= 46.0`) ile dönüş (`<= 0.7` ve `<= 15.0`) arasındaki bu ölü bant, eşik sınırında planların art arda ileri-geri gidip gelmesini (salınım) önler.
 4. **Minimum kontrol aralığı (`min_control_interval_seconds = 180`):**
    Bir kavşakta plan değiştirildikten sonra simülasyon zamanında (`window_end - last_change_sim_time`) en az `180` saniye (`2` tam `90` saniyelik sinyal çevrimi) dolmadan yeni bir komut üretilmez. Böylece kısa süreli geçici dalgalanmalarda arka arkaya sinyal kesintisi yaşanması engellenir.
-5. **Kısmi pencere koruması (`min_window_record_fraction = 0.5`):**
-   Koşu sonunda `sim_time = 1800.0` kaydı `[1800, 1860)` penceresine tek başına (`record_count = 1`) düşebilmektedir. Beklenen örnek sayısının yarısından az kayıt içeren eksik pencereler (`record_count < 30`) değerlendirme dışı bırakılarak koşu bitiminde sahipsiz komut üretilmesi engellenir.
+5. **Kısmi ve mükerrer pencere koruması (`min_window_record_fraction = 0.5` ve pencere tekilleştirme):**
+   Koşu sonunda `sim_time = 1800.0` kaydı `[1800, 1860)` penceresine tek başına (`record_count = 1`) düşebilmektedir. Beklenen örnek sayısının yarısından az kayıt içeren eksik pencereler (`record_count < 30`) değerlendirme dışı bırakılarak koşu bitiminde sahipsiz komut üretilmesi engellenir. Ayrıca her `(run_id, junction_id)` için işlenen `(window_start, window_end)` aralıkları izlenerek aynı pencerenin ikinci kez gelmesi durumunda ardışık sayaçların (`high_streak`, `recovery_streak`) çift sayılması önlenir; arada eksik pencere boşluğu varsa ardışıklık sayacı sıfırlanır.
 6. **Gecikme zinciri (`source_produced_at`):**
    Komut üretilirken Spark penceresindeki en eski ham kaydın `min_produced_at` damgası komuta `source_produced_at` olarak yazılır; koşucu planı uyguladığında `applied_at - source_produced_at` farkını `end_to_end_ms` olarak `signal.events` topic’ine kaydeder.
