@@ -51,11 +51,23 @@ arda iki pencere sürmedi; plan hiç değişmedi (plan değişimi `0`). Plan de�
 sabit koşuyla aynı simülasyondur. Normal trafikte gereksiz plan değişikliği yapmamak, kuralın
 amaçlarından biridir (bkz. 3.4, `config/thresholds.yaml`).
 
+S1'de de kısa süreli yoğunlaşmalar olur: tohum 2'de K1 dört kez (`[360, 420)`, `[1260, 1320)`,
+`[1500, 1560)`, `[1680, 1740)` pencereleri; ör. ilkinde kuyruk `2,05` araç, bekleme `74,1` sn), tohum
+3'te K2 bir kez (`[360, 420)`) "yüksek" sınıfına girer. Hiçbiri bir sonraki pencerede sürmediği için
+iki ardışık pencere şartı sağlanmaz. Tek pencerelik bir kural bu kısa yoğunlaşmalarda planı
+değiştirirdi; normal trafikte bu gereksiz bir değişikliktir.
+
 ### S2: daha çok araç geçiyor, bekleme düşüyor
 
 Adaptif modda üç koşunun hepsinde üç kavşak da `anayol` planına geçti (komutlar `791–793`. ve
 `910–913`. simülasyon saniyelerinde). Sonuçta ortalama bekleme %25,8, kuyruk %18,2 azaldı; saatte
 geçen araç %24,6 arttı. Tohumlar arası aralıklar örtüşmüyor: her tohumda adaptif daha iyi.
+
+Etkinin kaynağı planın kendisidir (bkz. 3.2). Döngü süresi her planda `90` sn'dir; `anayol` bu
+sürenin büyük kısmını ana yola verir: K1'de ana yön yeşili `33 → 49` sn (dönüş fazı `6 → 8` sn), K2
+ve K3'te `39 → 58` sn; karşılığında yan yön yeşili K1'de `33 → 15`, K2 ve K3'te `39 → 20` sn'ye
+iner. Araç başına ortalama duruş da %6,0 azaldı (`6,69 → 6,29`), koşu sonunda ağa giremeyip bekleyen
+araç `15,3`'ten `1,0`'a indi.
 
 Ortalama yolculuk süresinin değişmemesi ve ortalama hızın düşmesi ilk bakışta çelişkili görünür.
 Açıklama, bu ortalamaların yalnızca **yolculuğunu bitiren** araçlardan hesaplanmasıdır (SUMO
@@ -101,6 +113,14 @@ ile "orta" arasında gidip gelir: `[720, 780)` yüksek, `[780, 840)` orta (kuyru
 bekleme `20,0 < 46` sn), `[900, 960)` yine yüksek, ardından yine orta… Kural iki ardışık yüksek
 pencere istediği için plan ancak `1751`. saniyede, koşunun sonunda değişir; etkisi görülmez.
 Tohum 2 ve 3'te aynı plan `792–793`. saniyede devreye girer ve bekleme ~%40 düşer.
+
+`yanyol` planı K2'de Bekçi Sokak'a giden yeşili `39 → 54` sn'ye çıkarır, ana yol yeşilini
+`39 → 24` sn'ye indirir. Bekçi Sokak'ın kavşağa bağlanan şeridi (`213268474#1_0`) yalnızca `21,9` m
+uzunluğundadır; üzerinde en fazla ~`3` araç durabilir, kuyruk bir önceki kenara taşar. Telemetri
+yalnızca kavşağa bağlanan şeritleri ölçtüğü için K2'nin ortalama kuyruğu yan yoldaki birikimi tam
+göstermez; tohum 1'deki `1,38–1,50` gibi eşiğe yakın kuyruk değerleri bu sınırla birlikte okunmalıdır. Karar
+kuralındaki bekleme koşulu (`≥ 46` sn, kuyruk koşuluyla "veya") bu kısıtı kısmen telafi eder: taşan
+kuyruk, şeritteki araçların beklemesini uzatır.
 
 Ağa hiç giremeyen araç S3'te belirgindir (sabit: ortalama `101,3`; adaptif tohum 2–3: `36` ve `44`).
 SUMO, giriş yolunda yer olmadığında aracı ağa sokmaz ve bekletir; adaptif plan kuyruğu azalttığı
@@ -151,8 +171,12 @@ pencere kayması plan değişikliğini yaklaşık altı dakika erteleyebilir.
 
 - Üç tohum; farklar aralıklarla birlikte verildi, anlamlılık testi yapılmadı.
 - Tek düğümlü Kafka, topic başına tek bölüm: yerel kurulum içindir; yatay ölçekleme denenmedi.
-- Hız katsayısı `5`: gerçek zamanda (katsayı `1`) pencere bekleme süresi ve dolayısıyla uçtan uca
-  gecikme ~`5` katına çıkar (~`67` sn); simülasyon zamanıyla tepki süresi değişmez.
+- Hız katsayısı `5`: 18 koşu gerçek zamanda (katsayı `1`) ~`9` saat sürerdi, katsayı `5` ile her
+  koşu ~`6` dakika, matris ~`2` saat sürdü. Gerçek zamanda pencere bekleme süresi ve dolayısıyla
+  uçtan uca gecikme ~`5` katına çıkar (~`67` sn); simülasyon zamanıyla tepki süresi neredeyse aynı
+  kalır, çünkü Kafka ve işleme süresi (~`1–3` gerçek sn) simülasyon saniyesi olarak `5` kat küçülür.
+- Telemetri yalnızca kavşağa bağlanan şeritleri kapsar; K2'nin kısa yan yol şeridinden taşan kuyruk
+  ölçülmez (bkz. S3).
 - Koşunun son tam penceresi sonraki kayıt gelmediği için `30` sn'lik süre aşımıyla kapanır (işleme
   gecikmesi `45–47` sn). Tek kayıtlı `[1800, 1860)` penceresi karar servisine de ulaşır; `_b18`
   koşularında bu yüzden bir koşuda simülasyon bittikten sonra uygulanmayan bir komut üretildi. Karar
