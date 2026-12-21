@@ -1,12 +1,119 @@
-# YazLab1-Proje2
+# Gerçek Zamanlı Büyük Veri Tabanlı Adaptif Trafik Sinyal Kontrol Sistemi
 
-Kocaeli Üniversitesi YazLab1 Dersi İkinci Projesi: Büyük Veri Uygulamaları • Gerçek Zamanlı Trafik Projesi
+YazLab I dersi, 2. proje: Büyük Veri Uygulamaları • Gerçek Zamanlı Trafik Projesi.
 
-Gerçek Zamanlı Büyük Veri Tabanlı Adaptif Trafik Sinyal Kontrol Sistemi. Gerçek bir yol ağındaki
-en az üç bağlantılı sinyalize kavşak SUMO ile simüle edilir. Kavşak verisi TraCI ile okunup Kafka'ya
-aktarılır, Spark Structured Streaming ile pencere tabanlı işlenir, ClickHouse'ta saklanır ve Grafana'da
-izlenir. Ayrı bir karar servisi eşik kurallarına göre sinyal planını seçer. Sabit zamanlı ve eşik tabanlı
-adaptif kontrol aynı senaryolarda karşılaştırılır.
+İstanbul Pendik'te Sahil Bulvarı üzerindeki üç ardışık sinyalize kavşak SUMO ile simüle edilir.
+Kavşaklardan her simülasyon saniyesinde ölçülen kuyruk, bekleme, hız ve doluluk değerleri Kafka'ya
+akar. Spark bu akışı 60 saniyelik pencerelerde özetler. Ayrı bir karar servisi bu özetlere eşik
+kurallarını uygular; yoğunluk kalıcı hâle gelince kavşağın sinyal planını değiştirir ve komut
+simülasyona geri döner. Bütün veri ClickHouse'ta saklanır ve Grafana'da canlı izlenir. Sistem, sabit
+zamanlı kontrol ile eşik tabanlı adaptif kontrolü aynı trafik talebi altında karşılaştırır.
+
+Makine öğrenmesi kullanılmaz; karar yalnızca ölçülebilir göstergeler ve açık eşik kurallarıyla
+verilir. Bütün servisler tek bir `docker compose up -d` komutuyla açılır.
+
+<!-- EKRAN GÖRÜNTÜSÜ 1: docs/images/grafana-genel.png
+     Grafana "Adaptif trafik sinyali" dashboard'unun tamamı, bir S2 adaptif koşusu sırasında,
+     plan değişiminden sonra (simülasyon ~950. sn). Üstte üç kavşağın kuyruk/bekleme kutuları ve
+     "Kavşak başına geçerli plan" tablosu görünsün.
+![Grafana dashboard'u, S2 adaptif koşusu](docs/images/grafana-genel.png)
+-->
+
+## İçindekiler
+
+- [Öne çıkan sonuçlar](#öne-çıkan-sonuçlar)
+- [Konum ve yol ağı](#konum-ve-yol-ağı)
+- [Senaryolar](#senaryolar)
+- [Mimari](#mimari)
+- [Eşik mantığı ve sinyal planları](#eşik-mantığı-ve-sinyal-planları)
+- [Kullanılan teknolojiler](#kullanılan-teknolojiler)
+- [Klasör yapısı](#klasör-yapısı)
+- [Kurulum ve çalıştırma](#kurulum-ve-çalıştırma)
+- [Deneyleri çalıştırma](#deneyleri-çalıştırma)
+- [Grafana ile izleme](#grafana-ile-izleme)
+- [Sonuç analizi](#sonuç-analizi)
+- [Testler](#testler)
+- [Ayarlar](#ayarlar)
+- [Veri hattının ayrıntıları](#veri-hattının-ayrıntıları)
+- [Güvenlik](#güvenlik)
+- [Sık karşılaşılan sorunlar](#sık-karşılaşılan-sorunlar)
+- [Rapor ve belgeler](#rapor-ve-belgeler)
+- [Atıflar](#atıflar)
+
+## Öne çıkan sonuçlar
+
+3 senaryo × 2 kontrol modu × 3 rastgele tohum = 18 koşu. Değerler üç tohumun ortalamasıdır;
+yüzde, adaptif modun sabit moda göre değişimidir.
+
+| Senaryo | Gösterge | Sabit | Adaptif | Değişim |
+|---|---|---:|---:|---:|
+| S1 (normal) | Bütün göstergeler | | | %0,0 (plan hiç değişmedi) |
+| S2 (ana yol yoğun) | Ortalama bekleme (sn) | 103,41 | 76,74 | −%25,8 |
+| S2 | Ortalama kuyruk (araç) | 22,28 | 18,22 | −%18,2 |
+| S2 | Geçen araç (araç/sa) | 553,3 | 689,3 | +%24,6 |
+| S3 (yan yol yoğun) | Ortalama bekleme (sn) | 85,97 | 64,15 | −%25,4 |
+| S3 | Ortalama kuyruk (araç) | 15,84 | 12,61 | −%20,4 |
+| S3 | Ortalama yolculuk (sn) | 178,40 | 156,83 | −%12,1 |
+
+- **S1'de** adaptif kontrol hiç devreye girmez. Bu, kuralın amacına uygundur: normal trafikteki tek
+  pencerelik kısa yoğunlaşmalar plan değiştirmez.
+- **S2'de** üç tohumun hepsinde adaptif mod daha iyidir; tohumların aralıkları örtüşmez.
+- **S3'te** iyileşme iki tohumdan gelir; üçüncü tohumda plan ancak koşunun sonuna doğru değiştiği
+  için etki yoktur. Ayrıntı ve tartışma: [docs/report/06-sonuclar-ve-tartisma.md](docs/report/06-sonuclar-ve-tartisma.md).
+
+Sistem tarafında (18 koşu, [docs/report/05-veri-hatti-ve-izleme.md](docs/report/05-veri-hatti-ve-izleme.md) bölüm 5.7):
+
+| Ölçüm | Değer |
+|---|---|
+| Akış hızı | ~15 kayıt/sn (3 kavşak × hız katsayısı 5) |
+| Kayıp ya da tekrarlanan kayıt | 0 (her koşuda beklenen 5400 kaydın hepsi geldi) |
+| İşleme gecikmesi, p50 | ~15 sn (çoğu 60 sn'lik pencerenin dolmasını beklemekten gelir) |
+| Uçtan uca gecikme, p50 (ölçümden planın uygulanmasına) | ~14,4 sn |
+| Plan değişimi | sabit modda 0, adaptif modda 13 |
+
+![Ortalama bekleme süresi, sabit ve adaptif](docs/report/figures/trafik_bekleme_suresi.png)
+
+![Saatte geçen araç, sabit ve adaptif](docs/report/figures/trafik_gecen_arac.png)
+
+Bütün tablolar `docs/report/figures/` klasöründedir ve [Sonuç analizi](#sonuç-analizi) bölümündeki
+komutla yeniden üretilebilir.
+
+## Konum ve yol ağı
+
+Simülasyon alanı İstanbul, Pendik, Sahil Bulvarı'dır. Üç sinyalize kavşak aynı ana yol üzerinde
+arka arkayadır; birinde biriken kuyruk bir sonrakinin girişini doğrudan etkiler.
+
+| Kavşak | Kesişim | Enlem, boylam | Önceki kavşağa uzaklık |
+|---|---|---|---:|
+| K1 | Künye Sokak – Sahil Bulvarı | 40.8578, 29.2739 | — |
+| K2 | Bekçi Sokak – Sahil Bulvarı | 40.8566, 29.2768 | 274 m |
+| K3 | İstasyon Caddesi / servis erişimi – Sahil Bulvarı | 40.8563, 29.2801 | 308 m |
+
+- Yol geometrisi OpenStreetMap'ten alındı ve SUMO 1.29 araçlarıyla (OSM Web Wizard, `netconvert`)
+  SUMO ağına çevrildi: `simulation/pendik_osm/osm_project.net.xml.gz` (111 düğüm, 255 yönlü kenar).
+- Kodda SUMO kimliği yoktur. `K1`, `K2`, `K3` adlarının SUMO'daki sinyal ve şerit kimlikleriyle
+  eşleşmesi [config/network.yaml](config/network.yaml) dosyasındadır. Başka bir ağa geçmek için
+  kodu değil bu dosyayı değiştirmek yeter.
+
+<!-- EKRAN GÖRÜNTÜSÜ 2: docs/images/sumo-ag.png
+     SUMO-GUI'de Sahil Bulvarı koridoru; K1, K2, K3 kavşakları görünsün (gerekirse üzerine K1/K2/K3
+     etiketi eklenebilir). Yerel SUMO kurulumu gerekir: simulation/pendik_osm/run.bat.
+![SUMO-GUI'de K1, K2 ve K3 kavşakları](docs/images/sumo-ag.png)
+-->
+
+## Senaryolar
+
+Her senaryo 1800 simülasyon saniyesi (30 dakika) sürer. Sabit ve adaptif koşular aynı tohumla
+birebir aynı rota dosyalarını kullanır; iki mod arasındaki tek fark sinyal kontrolüdür.
+
+| Senaryo | Tür | Trafik talebi |
+|---|---|---|
+| S1 | Normal (referans) | Kavşaklar çevresine odaklı rastgele yolculuklar, tohum başına 143 araç |
+| S2 | Ana yolda talep artışı | S1 + 600–1200. saniyeler arasında Sahil Bulvarı'nda K1 → K2 → K3 yönünde 2 sn'de bir araç (300 araç) |
+| S3 | Yan yoldan yüksek katılım | S1 + 600–1200. saniyeler arasında Bekçi Sokak'tan K2'ye 2 sn'de bir araç (300 araç) |
+
+Rota dosyaları repodadır (`simulation/demand/`); koşudan önce bir şey üretmek gerekmez. Nasıl
+üretildikleri: [docs/report/02-veri-ve-senaryo-hazirlama.md](docs/report/02-veri-ve-senaryo-hazirlama.md).
 
 ## Mimari
 
@@ -25,14 +132,14 @@ flowchart LR
         EVT[["signal.events"]]
     end
 
-    SPARK["Spark Structured Streaming<br/>1 dk pencere, kavşak başına"]
+    SPARK["Spark Structured Streaming<br/>60 sn pencere, kavşak başına"]
     DEC["decision<br/>eşik tabanlı karar servisi"]
     CH[("ClickHouse<br/>traffic_raw, traffic_metrics,<br/>signal_events, kafka_rejected")]
     GRA["Grafana<br/>salt okunur grafana_ro"]
     ANA["analysis<br/>compare.py"]
     FIG["Tablolar ve grafikler<br/>docs/report/figures"]
 
-    RUN -->|kavşak telemetrisi| RAW
+    RUN -->|kavşak ölçümleri| RAW
     RAW --> SPARK
     SPARK --> MET
     MET --> DEC
@@ -45,58 +152,125 @@ flowchart LR
     EVT --> CH
     CH --> GRA
     CH --> ANA
-    RUN -.->|tripinfo, summary<br/>traffic_metrics.csv| ANA
+    RUN -.->|tripinfo, summary| ANA
     ANA --> FIG
 ```
 
-- Servisler birbirini doğrudan çağırmaz; yalnızca dört Kafka topic'i üzerinden konuşur. Mesaj biçimi
-  [docs/sozlesme.md](docs/sozlesme.md)'dedir.
-- ClickHouse topic'leri kendi Kafka motoruyla okur; sözleşmeye uymayan mesajlar `kafka_rejected`
-  tablosuna yazılır, sessizce atılmaz. Spark aynı doğrulamayı kendi girişinde yapar.
-- Sabit modda karar servisi plan göndermez (`config/thresholds.yaml` > `enabled_modes`); koşucu
-  `signal.commands`'ı yalnızca adaptif modda dinler.
-- Grafana ve analiz ClickHouse'a yalnızca okuma yetkisi olan `grafana_ro` kullanıcısıyla bağlanır.
+Servisler birbirini doğrudan çağırmaz; yalnızca dört Kafka topic'i üzerinden konuşur. Mesaj
+biçimleri [docs/sozlesme.md](docs/sozlesme.md) dosyasında tanımlıdır.
 
-## Kullanılan teknolojiler ve kütüphaneler
+| Topic | Yazan | Okuyan | İçerik |
+|---|---|---|---|
+| `traffic.raw` | runner | Spark, ClickHouse | Her simülasyon saniyesinde kavşak başına bir ölçüm: kuyruk, bekleme, hız, doluluk |
+| `traffic.metrics` | Spark | decision, ClickHouse | Kavşak başına 60 sn'lik pencere ortalamaları |
+| `signal.commands` | decision | runner | Plan kararı: hangi kavşağa hangi plan |
+| `signal.events` | runner | ClickHouse | Simülasyonda uygulanan plan ve uçtan uca gecikme |
 
-Bütün imajlar ve paketler tam sürüme sabittir (`latest` yok); pip paketleri sha256 hash'iyle kurulur
-(`--require-hashes`).
+**Kontrol döngüsü** (yalnızca adaptif modda):
 
-| Bileşen | Sürüm | Nerede, ne için |
+1. `runner` her simülasyon saniyesinde TraCI ile üç kavşağı ölçer ve `traffic.raw`'a yazar.
+2. Spark ölçümleri koşu ve kavşak başına 60 sn'lik pencerelerde toplar, pencere kapanınca
+   `traffic.metrics`'e yazar.
+3. `decision` her pencereyi eşik kurallarına göre sınıflandırır. Plan değişmesi gerekiyorsa
+   `signal.commands`'a karar yazar.
+4. `runner` her adımda `signal.commands`'ı bekletmeden yoklar; gelen planı TraCI ile SUMO'da
+   uygular ve `signal.events`'e "uygulandı" kaydı yazar.
+
+Karar servisi SUMO'ya doğrudan bağlanmaz; Spark da karar vermez, yalnızca gösterge hesaplar. Analiz
+ve kontrol katmanları bu yüzden birbirinden ayrıdır. Sabit modda karar servisi komut göndermez ve
+`runner` `signal.commands`'ı dinlemez.
+
+## Eşik mantığı ve sinyal planları
+
+Kurallar [config/thresholds.yaml](config/thresholds.yaml) dosyasındadır; değiştirmek için kod
+değişikliği gerekmez.
+
+| Yoğunluk düzeyi | Koşul (60 sn'lik pencere ortalaması) |
+|---|---|
+| Yüksek | kuyruk ≥ 1,5 araç **veya** bekleme ≥ 46 sn |
+| Orta | kuyruk ≥ 0,8 araç **veya** bekleme ≥ 18 sn |
+| Düşük | diğer durumlar |
+
+- **Ardışık pencere:** Plan, "yüksek" düzey art arda 2 pencere (120 sn) sürünce değişir. Tek
+  pencerelik sıçramalar planı değiştirmez.
+- **Plan seçimi:** Penceredeki kuyruk ≥ 3,5 araçsa ya da aynı anda en az 2 kavşak "yüksek"
+  düzeydeyse ana yola öncelik veren `anayol`, değilse yan yola öncelik veren `yanyol` planı seçilir.
+- **Minimum kontrol aralığı:** Bir kavşakta iki plan değişikliği arasında en az 180 simülasyon
+  saniyesi (iki tam sinyal döngüsü) geçer.
+- **Hysteresis:** Normal plana dönmek için kuyruğun ≤ 0,7 araç **ve** beklemenin ≤ 15 sn olması, bu
+  durumun da art arda 2 pencere sürmesi gerekir. Yükselme ve dönüş eşikleri arasındaki bu boşluk,
+  planın sınırda gidip gelmesini önler.
+- **Eksik pencere:** Beklenen kaydın yarısından azını içeren pencereler (koşunun son, tek kayıtlı
+  penceresi gibi) karar için kullanılmaz.
+
+Her kavşakta üç sabit plan vardır ([simulation/net/plans.add.xml](simulation/net/plans.add.xml)).
+Döngü süresi her planda 90 sn'dir; planlar yeşil süreyi ana yol ile yan yol arasında farklı paylaştırır.
+
+| Plan | K1 ana yol / yan yol yeşili (sn) | K2 ve K3 ana yol / yan yol yeşili (sn) |
 |---|---|---|
-| Docker Compose | Docker Desktop (WSL 2) | Bütün servisler tek `docker-compose.yml`'de |
-| Apache Kafka | 4.3.2 (`apache/kafka`, KRaft, tek düğüm) | Mesaj kuyruğu, 4 topic |
-| Apache Spark | 4.3.0, Scala 2.13, Java 17, Python 3.10 | Pencere hesabı (`streaming/`) |
+| `normal` | 33 / 33 | 39 / 39 |
+| `anayol` | 49 / 15 | 58 / 20 |
+| `yanyol` | 18 / 48 | 24 / 54 |
+
+Eşiklerin nasıl seçildiği: [docs/report/03-threshold-mantigi.md](docs/report/03-threshold-mantigi.md).
+
+## Kullanılan teknolojiler
+
+Bütün imajlar tam sürüme sabittir (`latest` yok). İmajlara kurulan pip paketleri sha256 hash'iyle
+doğrulanır (`--require-hashes`).
+
+| Bileşen | Sürüm | Görevi |
+|---|---|---|
+| Docker Compose | Docker Desktop (WSL 2) | Bütün servisler tek `docker-compose.yml` dosyasında |
+| SUMO (eclipse-sumo, traci, sumolib) | 1.29.0 | Mikroskobik trafik simülasyonu (`simulation/`) |
+| OpenStreetMap | © OpenStreetMap katkıcıları, ODbL | Gerçek yol geometrisi |
+| Apache Kafka | 4.3.2 (`apache/kafka`, KRaft, tek düğüm) | Gerçek zamanlı mesaj akışı, 4 topic |
+| Apache Spark | 4.3.0 (Scala 2.13, Java 17, Python 3) | Pencere tabanlı akış analizi (`streaming/`) |
 | spark-sql-kafka-0-10 | 4.3.0 | Spark'ın Kafka bağlayıcısı |
-| pandas, numpy, pyarrow | 2.3.3, 2.2.6, 25.0.1 | Spark imajında, `streaming/requirements.txt` |
+| pandas, numpy, pyarrow | 2.3.3, 2.2.6, 25.0.1 | Spark imajında, pencere durumu için |
 | ClickHouse | 26.8.55.16 | Zaman serisi deposu (`infra/clickhouse/`) |
-| Grafana | 13.3.2 | Dashboard (`dashboards/`) |
+| Grafana | 13.3.2 | Canlı dashboard (`dashboards/`) |
 | grafana-clickhouse-datasource | 4.25.0 | Grafana'nın ClickHouse eklentisi |
 | Python | 3.12 (`python:3.12-slim`, digest'e sabit) | runner, decision ve analysis imajları |
-| SUMO (eclipse-sumo, traci, sumolib) | 1.29.0 | Trafik simülasyonu (`simulation/`) |
 | confluent-kafka | 2.16.2 | runner ve decision'ın Kafka istemcisi |
-| PyYAML | 6.0.4 | Ayar dosyaları (`config/`) |
-| matplotlib | 3.10.8 (numpy 2.4.2, pillow 12.1.1 vb.) | Sonuç grafikleri (`analysis/requirements.txt`) |
-| OpenStreetMap | © OpenStreetMap katkıcıları, ODbL | Yol ağı (`simulation/pendik_osm/`) |
+| PyYAML | 6.0.4 | Ayar dosyalarını okuma |
+| matplotlib | 3.10.8 | Sonuç grafikleri (`analysis/`) |
 
 ## Klasör yapısı
 
-| Klasör | İçerik |
-|---|---|
-| `simulation/` | SUMO ağı, senaryolar, TraCI koşucusu ve üreticisi |
-| `decision/` | Eşik tabanlı karar servisi |
-| `streaming/` | Spark Structured Streaming işi |
-| `infra/` | Servis ayarları (ClickHouse şeması vb.) |
-| `dashboards/` | Grafana dashboard ve provisioning dosyaları |
-| `analysis/` | Sistem metrikleri sorguları ve sonuç analizi |
-| `config/` | Ağ, simülasyon ve eşik ayar dosyaları |
-| `scripts/` | Senaryo rotalarını üreten ve ölçen betikler |
-| `docs/` | Veri sözleşmesi, rapor bölümleri ve grafikleri (`docs/report/`), örnek veri |
-| `results/` | Koşu çıktıları ve analiz sonuçları (git dışı, koşu sırasında oluşur) |
+```text
+.
+├── docker-compose.yml     Bütün servisler, kaynak sınırları ve sağlık kontrolleri
+├── .env.example           Ayar ve şifre şablonu (.env olarak kopyalanır)
+├── config/                Ağ eşlemesi, simülasyon, senaryo ve eşik ayarları (YAML)
+├── simulation/            SUMO ağı, rotalar, sinyal planları, TraCI koşucusu (runner)
+├── streaming/             Spark Structured Streaming işi ve testleri
+├── decision/              Eşik tabanlı karar servisi
+├── infra/clickhouse/      ClickHouse şeması ve salt okunur Grafana kullanıcısı
+├── dashboards/            Grafana dashboard'u ve otomatik kurulum dosyaları
+├── analysis/              Sistem metrikleri sorgusu ve sonuç analizi (compare.py)
+├── scripts/               Rotaları üreten ve ölçen yardımcı betikler
+├── docs/                  Mesaj sözleşmesi, rapor bölümleri, tablolar ve grafikler
+└── results/               Koşu çıktıları (git dışı, koşu sırasında oluşur)
+```
 
-## Kurulum
+Kökteki `requirements.txt`, SUMO'yu Docker olmadan yerel bir Python ortamında denemek içindir;
+normal kullanımda gerekmez.
 
-Gereksinimler: Docker Desktop (WSL 2) ve Git.
+## Kurulum ve çalıştırma
+
+### Gereksinimler
+
+- **Docker Desktop** (Windows'ta WSL 2 altyapısıyla) ve **Git**. Başka bir şey kurulmaz; Python,
+  Java, SUMO ve Spark konteynerlerin içindedir.
+- **Bellek:** Deney sırasında konteynerlerin bellek sınırlarının toplamı ~8 GB'tır. 16 GB RAM'li
+  bir bilgisayar önerilir.
+- **Disk:** İmajlar için ~6 GB boş alan.
+- **İnternet:** İlk açılışta imajlar ve Spark'ın Kafka bağlayıcısı indirilir.
+
+Komutlar Windows PowerShell içindir. Bütün komutlar repo klasöründe çalıştırılır.
+
+### 1. Repoyu klonlayın ve `.env` dosyasını oluşturun
 
 ```powershell
 git clone https://github.com/Xatuhan/YazLab1-Proje2.git
@@ -104,57 +278,240 @@ cd YazLab1-Proje2
 Copy-Item .env.example .env
 ```
 
-`.env` repoya girmez. İçindeki örnek şifreleri (`CLICKHOUSE_PASSWORD`, `CLICKHOUSE_GRAFANA_PASSWORD`,
-`GRAFANA_ADMIN_PASSWORD`) değiştirin; üçü birbirinden farklı olsun.
-Kafka adresi, topic adları, portlar ve şifreler yalnızca bu dosyadan okunur; topic adları
-[docs/sozlesme.md](docs/sozlesme.md) ile aynı olmalıdır.
+`.env` dosyasını açıp üç örnek şifreyi (`CLICKHOUSE_PASSWORD`, `CLICKHOUSE_GRAFANA_PASSWORD`,
+`GRAFANA_ADMIN_PASSWORD`) değiştirin; üçü birbirinden farklı olsun. `.env` repoya girmez.
 
-## Çalıştırma
+### 2. Sistemi başlatın
 
 ```powershell
-docker compose up -d      # tüm servisleri başlatır
-docker compose ps         # durum
-docker compose stop       # durdurur (veriler korunur)
+docker compose up -d
 ```
 
-| Servis | Görev | Bilgisayardan erişim |
+Bu tek komut Kafka'yı, ClickHouse'u, Grafana'yı, Spark işini ve karar servisini açar; topic'leri ve
+tabloları kurar. İlk açılışta Spark ve karar servisi imajları derlendiği için birkaç dakika sürebilir.
+
+### 3. Durumu kontrol edin
+
+```powershell
+docker compose ps
+```
+
+Beklenen durum: `kafka` ve `clickhouse` için `healthy`; `grafana`, `spark` ve `decision` için `Up`.
+`kafka-init` ve `clickhouse-init` işini yapıp kapanır, listede görünmemeleri normaldir
+(`docker compose ps -a` ile `Exited (0)` görülür).
+
+Spark'ın akışı başlattığını görmek için:
+
+```powershell
+docker compose logs spark --tail 20
+```
+
+Günlükte `traffic-metrics akışı başladı: traffic.raw -> traffic.metrics` satırı görünmelidir.
+
+### 4. Grafana'yı açın
+
+Tarayıcıda `http://localhost:3000` adresine gidin. `.env`'deki `GRAFANA_ADMIN_USER` ve
+`GRAFANA_ADMIN_PASSWORD` ile giriş yapın, **Dashboards > Adaptif trafik sinyali** panosunu açın.
+Koşu başlatılana kadar panolar boştur; bir deney çalıştırmak için sonraki bölüme geçin.
+
+### Durdurmak
+
+```powershell
+docker compose stop
+```
+
+Veriler volume'larda korunur; `docker compose up -d` kaldığı yerden açar. Çalışmadığınız zamanlarda
+durdurun: Spark boştayken de koşu sonunu yakalamak için 2 sn'de bir kontrol yapar.
+
+### Servisler
+
+| Servis | Görevi | Bilgisayardan erişim |
 |---|---|---|
 | `kafka` | Tek düğümlü Kafka (KRaft) | `localhost:9094` (konteynerler arası `kafka:9092`) |
-| `kafka-init` | 4 topic'i `.env`'deki adlarla oluşturur, sonra kapanır | — |
-| `clickhouse` | Zaman serisi deposu; Kafka'daki `traffic.raw`, `traffic.metrics` ve `signal.events`'i kendisi okur | `http://localhost:8123` |
-| `clickhouse-init` | Tabloları `infra/clickhouse/schema/*.sql`'den kurar, sonra kapanır | — |
-| `grafana` | Dashboard | `http://localhost:3000` (kullanıcı ve şifre `.env`'de) |
-| `spark` | Structured Streaming işi (`streaming/stream.py`); imaj ilk açılışta `streaming/Dockerfile`'dan derlenir | — |
-| `decision` | Eşik tabanlı karar servisi (`decision/service.py`): `traffic.metrics`'i okur, adaptif koşulara plan kararı yazar | — |
-| `runner` | SUMO koşucusu (`simulation/`); "deney" profilinde, yalnızca `docker compose run` ile başlar (bkz. Deneyler) | — |
-| `analysis` | Sonuç analizi (`analysis/compare.py`); "analiz" profilinde, yalnızca `docker compose run` ile başlar | — |
+| `kafka-init` | 4 topic'i `.env`'deki adlarla kurar, sonra kapanır | — |
+| `clickhouse` | Zaman serisi deposu; üç topic'i Kafka'dan kendisi okur | `http://localhost:8123` |
+| `clickhouse-init` | Tabloları `infra/clickhouse/schema/01_schema.sql`'den kurar, sonra kapanır | — |
+| `grafana` | Dashboard | `http://localhost:3000` |
+| `spark` | Pencere göstergeleri (`streaming/stream.py`) | — |
+| `decision` | Eşik tabanlı karar servisi (`decision/service.py`) | — |
+| `runner` | SUMO koşucusu; "deney" profilinde, yalnızca `docker compose run` ile başlar | — |
+| `analysis` | Sonuç analizi; "analiz" profilinde, yalnızca `docker compose run` ile başlar | — |
 
-Tüm portlar yalnızca `127.0.0.1`'e açılır; ağdaki başka bilgisayarlar erişemez. Her servisin
-bellek ve işlemci sınırı `docker-compose.yml` içindedir.
+Portlar yalnızca `127.0.0.1`'e açılır; ağdaki başka bilgisayarlar erişemez. Her servisin bellek ve
+işlemci sınırı `docker-compose.yml` içindedir.
 
-### Kafka'yı konsoldan denemek
+## Deneyleri çalıştırma
 
-Bir pencerede tüketici:
+Sistem `docker compose up -d` ile açıkken koşular `runner` servisiyle çalıştırılır. Hız katsayısı 5
+olduğu için 1800 saniyelik bir koşu ~6 dakika sürer.
 
-```powershell
-docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:9092 --topic traffic.raw --from-beginning
-```
-
-Diğer pencerede üretici (her satır bir mesaj; çıkış Ctrl+C):
+### Tek koşu (sunum ve deneme için)
 
 ```powershell
-docker compose exec kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:9092 --topic traffic.raw
+docker compose run --rm runner python -u simulation/runner.py --scenario S2 --seed 1 --mode adaptive
 ```
 
-Örnek veri dosyasını tek seferde göndermek ve Spark'ın okuduğunu görmek (18 satır):
+Koşunun kimliği `s2_adaptive_1` olur ve Grafana'da üstteki **Koşu** listesinden seçilir. Bu koşuda
+yoğunluk 600. saniyeden sonra artar; K1 ve K3 ~790. saniyede, K2 ~910. saniyede `anayol` planına geçer.
+
+Aynı kimlikle ikinci kez koşmak ClickHouse'ta eski ve yeni satırları karıştırır. Koşuyu tekrarlarken
+kimliğe bir etiket ekleyin (harf, rakam ve `_ . : -`). Aşağıdaki koşunun kimliği `s2_adaptive_1_demo`
+olur:
 
 ```powershell
-cmd /c "docker compose exec -T kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:9092 --topic traffic.raw < docs\ornek_raw.jsonl"
-docker compose logs spark --tail 40
+docker compose run --rm -e SIM_RUN_TAG=demo runner python -u simulation/runner.py --scenario S2 --seed 1 --mode adaptive
 ```
 
-Dosya `cmd` yönlendirmesiyle bayt bayt gönderilir. `Get-Content ... |` kullanmayın: Windows PowerShell 5.1
-ilk satırın başına görünmez bir BOM (`EF BB BF`) ekler, o satır geçersiz JSON olur ve Spark onu atar.
+### Bütün deney matrisi (18 koşu)
+
+Önce tek senaryoyu (6 koşu, ~40 dk) deneyin:
+
+```powershell
+docker compose run --rm runner python -u simulation/experiments.py --scenarios S1
+```
+
+Sonra 18 koşunun hepsini çalıştırın (~2 saat; bilgisayarın uyku moduna geçmediğinden emin olun):
+
+```powershell
+docker compose run --rm runner python -u simulation/experiments.py
+```
+
+Yarım kalan bir seriyi kaldığı yerden sürdürmek için komutun sonuna `--skip-existing` eklenir.
+
+Her koşunun SUMO çıktıları (`tripinfo.xml`, `summary.xml`, `stats.xml`) `results/<koşu kimliği>/`
+altına yazılır. Ayarlar [config/simulation.yaml](config/simulation.yaml) dosyasındadır.
+
+## Grafana ile izleme
+
+Dashboard ve ClickHouse bağlantısı açılışta dosyalardan kendiliğinden kurulur; elle ayar gerekmez.
+Pano 5 sn'de bir yenilenir.
+
+| Bölüm | Gösterdiği |
+|---|---|
+| Kavşakların anlık durumu | Her kavşağın son penceredeki kuyruğu ve beklemesi (renk eşikleri karar servisiyle aynı: 0,8 ve 1,5 araç), son veriden bu yana geçen süre |
+| Seçili sinyal planı | Her kavşağın geçerli planı, uygulandığı an ve uçtan uca gecikmesi |
+| Kuyruk ve bekleme | Kavşak başına bir çizgi; her nokta bir pencere |
+| Kontrol değişiklikleri | Kavşak başına bir şerit; plan her değiştiğinde renk değişir |
+| Gecikme | Uçtan uca gecikme (yalnızca adaptif modda, plan değiştiğinde) ve işleme gecikmesi |
+
+- Üstteki **Koşu** listesinden koşu seçilir; en yeni koşu en üsttedir.
+- Zaman ekseni gerçek saattir. Eski bir koşuya bakarken sağ üstteki zaman aralığını o koşunun
+  saatine göre genişletin.
+
+<!-- EKRAN GÖRÜNTÜSÜ 3: docs/images/grafana-plan-degisimi.png
+     "Kontrol değişiklikleri" bölümü (Sinyal planı değişimleri şeritleri) ve "Seçili sinyal planı"
+     tablosu; S2 adaptif koşusu bittikten sonra, üç kavşağın da normal → anayol geçişi görünsün.
+![Plan değişimlerinin zaman çizelgesi](docs/images/grafana-plan-degisimi.png)
+-->
+
+<!-- EKRAN GÖRÜNTÜSÜ 4: docs/images/grafana-gecikme.png
+     "Gecikme" bölümü: Gecikme özeti kutusu, uçtan uca gecikme ve işleme gecikmesi grafikleri,
+     aynı S2 adaptif koşusu için.
+![Uçtan uca ve işleme gecikmesi](docs/images/grafana-gecikme.png)
+-->
+
+## Sonuç analizi
+
+### Sistem metrikleri
+
+Koşular bittikten sonra ClickHouse'taki veriden akış hızını, sürekliliği ve gecikmeleri hesaplar.
+`--param_runs` hangi koşuların hesaplanacağını düzenli ifade olarak alır; aşağıdaki 18 deney
+koşusunu seçer (`'^s2_'` yalnız S2'yi):
+
+```powershell
+docker compose exec clickhouse clickhouse-client --database traffic --queries-file /analysis/system_metrics.sql --param_runs='^s[123]_(fixed|adaptive)_[0-9]+' --format PrettyCompactMonoBlock
+```
+
+| Tablo | Gösterdiği |
+|---|---|
+| 1. Akış hızı | Koşu başına ham kayıt, saniyede kayıt, beklenen kayda göre tamlık |
+| 2. Süreklilik, ham | Kayıp ya da tekrarlanan kayıt, kaydı olmayan simülasyon saniyeleri |
+| 3. Süreklilik, pencere | Gelmeyen, iki kez gelen ve eksik kayıtlı pencereler |
+| 4. Gecikme, koşu başına | Aktarım, işleme ve uçtan uca gecikme: ortalama, p50, p95, en yüksek |
+| 5. Mod başına | Sabit ve adaptif modun akış hızı ve gecikmesi |
+| 6. Reddedilen mesajlar | Sözleşmeye uymayan mesajlar, topic başına |
+
+Koşunun ilk ve son penceresi kısmidir (ilk pencerede 59, `[1800,1860)` penceresinde 1 kayıt); bunlar
+ayrı sayılır. Koşunun son iki penceresi yeni kayıt gelmediği için 30 sn'lik süre aşımıyla kapanır;
+en yüksek gecikmeyi bunlar belirler, p50 ve p95 koşu ortasını gösterir.
+
+### Sabit ve adaptif karşılaştırması (`analysis/compare.py`)
+
+Tabloları ve grafikleri Docker içinde üretir; bilgisayara Python paketi kurulmaz. İlk çalıştırmada
+~400 MB'lık imaj derlenir.
+
+- **Trafik:** SUMO çıktılarından senaryo ve mod başına tohum ortalamaları ve adaptifin yüzde
+  değişimi. Bekleme, yolculuk süresi, kuyruk ve duruşta azalma; geçen araç ve hızda artış iyileşmedir.
+- **Aynı araçlar:** Ortalamalar yalnızca yolculuğunu bitiren araçlardan hesaplanır; adaptif mod daha
+  çok aracı bitirince ortalama yanıltabilir. Bu yüzden iki modda da yolculuğunu bitiren araçlar
+  kimlikle eşleştirilip ayrıca karşılaştırılır.
+- **Sistem:** yukarıdaki sistem metrikleri, ClickHouse'tan.
+
+Rapordaki tablo ve grafikler (`docs/report/figures/`) 18 `_b18` koşusundan şu komutla üretildi:
+
+```powershell
+docker compose run --rm analysis --trafik docs/report/figures/traffic_metrics_b18.csv --cikti docs/report/figures --kosular '_b18$'
+```
+
+Bu komut koşuların ClickHouse'ta ve `results/` altında olmasını ister. Yalnızca repodaki veriyle
+trafik tablolarını üretmek için (ClickHouse ve `results/` gerekmez; çıktı `results/analiz/` altına):
+
+```powershell
+docker compose run --rm analysis --trafik docs/report/figures/traffic_metrics_b18.csv --kosular '_b18$' --sistem-yok --ayni-arac-yok
+```
+
+| Seçenek | Ne yapar |
+|---|---|
+| `--trafik <dosya>` | Trafik CSV'si (varsayılan `analysis/data/traffic_metrics.csv`) |
+| `--cikti <klasör>` | Çıktı klasörü (varsayılan `results/analiz`, git dışı) |
+| `--kosular '<desen>'` | Hangi koşular, düzenli ifade (varsayılan 18 deney koşusu) |
+| `--sistem-yok` | ClickHouse'a bağlanmaz, yalnızca trafik tabloları |
+| `--tripinfo <klasör>` | Koşu klasörlerinin yeri, aynı araçlar için (varsayılan `results`) |
+| `--ayni-arac-yok` | Aynı araçlar karşılaştırmasını yapmaz |
+
+Çıktılar: `sonuclar.md` (bütün tablolar), `trafik_karsilastirma.csv`, `trafik_ayni_araclar.csv`,
+`sistem_*.csv`, gösterge başına `trafik_*.png` ve `sistem_gecikme.png`.
+
+## Testler
+
+Spark pencere hesabının testleri Spark konteynerinde çalışır (~1 dakika):
+
+```powershell
+docker compose run --rm --no-deps -v "${PWD}/docs:/opt/docs:ro" spark /opt/spark/bin/spark-submit --master "local[2]" --py-files /opt/app/windowing.py,/opt/app/stream.py /opt/app/tests/test_windowing.py
+```
+
+Testler örnek veri dosyasının (`docs/ornek_raw.jsonl`) pencerelerini elle hesaplanmış değerlerle
+karşılaştırır. Ayrıca art arda iki koşuyu, geç gelen ve bozuk kaydı, koşu sonunda son pencerenin
+yazılmasını, hiçbir pencerenin iki kez yazılmamasını ve çıkan mesajın sözleşmeye uymasını denetler.
+
+## Ayarlar
+
+Yapılandırma kodun içinde değildir. Kafka adresi, topic adları, portlar ve şifreler `.env`'den;
+ağ, senaryo ve eşik ayarları `config/` altındaki YAML dosyalarından okunur.
+
+| Dosya | İçerik |
+|---|---|
+| `.env` | Portlar, topic adları, şifreler, Spark pencere ayarları |
+| [config/network.yaml](config/network.yaml) | K1–K3'ün SUMO sinyal kimlikleri ve ölçülen gelen şeritler |
+| [config/simulation.yaml](config/simulation.yaml) | Süre, adım, hız katsayısı, senaryolar, tohumlar, modlar |
+| [config/scenarios.yaml](config/scenarios.yaml) | S2 ve S3'ün ek akışları |
+| [config/thresholds.yaml](config/thresholds.yaml) | Yoğunluk eşikleri, karar kuralları, hysteresis, plan seçimi |
+
+`.env`'deki pencere ayarları:
+
+| Ayar | Varsayılan | Anlamı |
+|---|---|---|
+| `METRICS_WINDOW_SECONDS` | 60 | Pencere süresi, simülasyon saniyesi |
+| `METRICS_LATENESS_SECONDS` | 5 | Geç kayıt payı: kavşağın en yeni kaydı pencere sonunu bu kadar geçince pencere yazılır |
+| `METRICS_IDLE_TIMEOUT_SECONDS` | 30 | Koşu sonu: bu kadar gerçek saniye kayıt gelmezse açık pencereler yazılır |
+| `METRICS_TRIGGER_SECONDS` | 2 | Spark'ın yeni veriyi ve koşu sonunu kontrol aralığı |
+
+Topic adları üç yerde aynı olmalıdır: `.env`, [docs/sozlesme.md](docs/sozlesme.md) ve ClickHouse'un
+Kafka tabloları. ClickHouse adları `.env`'den alır; topic adı değişirse yalnızca `.env` düzenlenir.
+
+## Veri hattının ayrıntıları
+
+### Kafka'yı konsoldan izlemek
 
 Topic listesi:
 
@@ -162,113 +519,85 @@ Topic listesi:
 docker compose exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list
 ```
 
-### Pencere göstergeleri
+Ham akışı ya da pencere göstergelerini izlemek (çıkış Ctrl+C):
 
-Spark, `traffic.raw`'daki kayıtları koşu ve kavşak başına simülasyon saatine (`sim_time`) göre
-pencerelere ayırır. Her pencere için ortalama kuyruk, bekleme, hız ve doluluk ile kayıt sayısını ve
-en erken `produced_at` değerini hesaplar. Ayarlar `.env`'dedir:
-
-| Ayar | Anlamı |
-|---|---|
-| `METRICS_WINDOW_SECONDS` | Pencere süresi, simülasyon saniyesi |
-| `METRICS_LATENESS_SECONDS` | Geç kayıt payı: kavşağın en yeni kaydı pencere sonunu bu kadar geçince pencere yazılır |
-| `METRICS_IDLE_TIMEOUT_SECONDS` | Koşu sonu: bu kadar gerçek saniye kayıt gelmezse açık pencereler yazılır |
-| `METRICS_TRIGGER_SECONDS` | Spark'ın yeni veriyi ve koşu sonunu kontrol aralığı |
-
-Her pencere tam bir kez yazılır. Koşular arka arkaya çalışsa da (`sim_time` her koşuda 0'dan başlar)
-birbirini etkilemez. Kapanmış bir pencereye sonradan gelen kayıt atılır. Neden Spark'ın hazır
-`window()` + `withWatermark()` ikilisinin kullanılmadığı `streaming/windowing.py` başında yazılıdır.
-
-Sonuçlar `traffic.metrics` topic'ine pencere başına bir JSON mesajı olarak yazılır; mesaj anahtarı
-`junction_id`'dir. Bir pencere, kavşağın en yeni kaydı pencere sonunu gecikme payı kadar geçince yazılır
-(varsayılanlarla 60 + 5 simülasyon saniyesi, üstüne en çok bir tetik aralığı). İzlemek için:
+```powershell
+docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:9092 --topic traffic.raw --from-beginning
+```
 
 ```powershell
 docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:9092 --topic traffic.metrics --from-beginning --formatter-property print.key=true
 ```
 
-Spark okuduğu yeri ve açık pencereleri `spark-checkpoint` volume'unda saklar. Yeniden başlatılınca
-kaldığı yerden devam eder; pencereler kaybolmaz ve iki kez yazılmaz. Kafka verisi de `kafka-data`
-volume'unda kalıcıdır. İkisi birlikte tutulur: biri silinip öbürü kalırsa Spark'ın sakladığı konum
-Kafka'daki veriyle uyuşmaz.
+Simülasyon olmadan örnek veriyle denemek (18 kayıt gönderir, Spark'ın okuduğunu gösterir):
 
-Boştayken maliyet: koşu sonunu yakalamak için Spark veri yokken de her `METRICS_TRIGGER_SECONDS`'ta
-boş bir parti çalıştırır (2 sn'de ~%30 tek çekirdek). Çalışmadığınız zamanlarda `docker compose stop`
-kullanın.
+```powershell
+cmd /c "docker compose exec -T kafka /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:9092 --topic traffic.raw < docs\ornek_raw.jsonl"
+docker compose logs spark --tail 40
+```
 
-### ClickHouse
+Dosya `cmd` yönlendirmesiyle gönderilir. `Get-Content ... |` kullanmayın: Windows PowerShell 5.1
+ilk satırın başına görünmez bir BOM ekler, o satır geçersiz JSON olur ve reddedilir.
 
-ClickHouse üç topic'i Kafka'dan kendisi okur ve tablolara yazar. Tablolar `docker compose up`'ta
-`clickhouse-init` tarafından kurulur. Kafka broker ve topic adları SQL'e elle yazılmaz; `.env`'den
-gelir, yani topic adı değişirse yalnızca `.env` düzenlenir.
+### Pencere göstergeleri (Spark)
+
+Spark, `traffic.raw`'daki kayıtları koşu ve kavşak başına simülasyon saatine göre pencerelere ayırır.
+Her pencere için ortalama kuyruk, bekleme, hız ve doluluk, kayıt sayısı ve penceredeki ilk ölçümün
+üretildiği an hesaplanır. Sonuç `traffic.metrics`'e pencere başına bir JSON mesajı olarak yazılır;
+mesaj anahtarı `junction_id`'dir.
+
+- Pencere, kavşağın en yeni kaydı pencere sonunu gecikme payı kadar geçince yazılır (60 + 5
+  simülasyon saniyesi; hız katsayısı 5 ile ~13 gerçek saniye).
+- Her pencere bir kez yazılır. Art arda çalışan koşular (`sim_time` her koşuda 0'dan başlar)
+  birbirini etkilemez. Kapanmış bir pencereye sonradan gelen kayıt atılır.
+- Spark okuduğu yeri ve açık pencereleri `spark-checkpoint` volume'unda saklar; yeniden
+  başlatılınca kaldığı yerden devam eder.
+- Spark'ın hazır `window()` + `withWatermark()` ikilisinin neden kullanılmadığı
+  `streaming/windowing.py` dosyasının başında açıklanmıştır.
+
+### ClickHouse tabloları
+
+ClickHouse üç topic'i Kafka'dan kendisi okur; ayrı bir aktarım servisi yoktur.
 
 | Tablo | İçerik |
 |---|---|
-| `traffic_raw` | Ham kayıtlar (`traffic.raw`) |
-| `traffic_metrics` | Spark'ın pencere göstergeleri (`traffic.metrics`), gelen her kopyayla |
-| `traffic_metrics_dedup` | Tekrarsız pencereler: pencere başına tek satır. Sorgular ve Grafana bunu kullanır |
-| `signal_events` | Uygulanan sinyal planları (`signal.events`) |
-| `kafka_rejected` | Bozuk JSON ya da gerekli alanı eksik mesajlar, hata nedeniyle |
+| `traffic_raw` | Ham ölçümler (`traffic.raw`) |
+| `traffic_metrics` | Spark'ın pencere göstergeleri, gelen her kopyayla |
+| `traffic_metrics_dedup` | Pencere başına tek satır; sorgular ve Grafana bunu kullanır |
+| `signal_events` | Uygulanan sinyal planları ve uçtan uca gecikme |
+| `kafka_rejected` | Bozuk JSON ya da eksik alanlı mesajlar, hata nedeniyle |
 
-Her tabloda `ingested_at`, satırın ClickHouse'a yazıldığı andır (UTC). `traffic_metrics_dedup`'taki
-`processing_delay_ms` işleme gecikmesidir: pencerenin ClickHouse'a ilk varışı − `min_produced_at`.
+- Sözleşmeye uymayan mesajlar sessizce atılmaz, `kafka_rejected`'a yazılır. Spark da aynı kuralla
+  kendi girişini denetler.
+- `traffic_metrics_dedup` tablosundaki `processing_delay_ms` işleme gecikmesidir: pencerenin
+  ClickHouse'a varışı − penceredeki ilk ölçümün üretildiği an. `copies` 1'den büyükse pencere
+  Kafka'ya tekrar yazılmıştır (Spark çöküp kalktığında olabilir); tablo ilk geleni kullanır.
 
-Spark, Kafka'ya "en az bir kez" yazar: çökme sonrası aynı pencere iki kez gelebilir.
-`traffic_metrics_dedup` ilk geleni alır; `copies` sütunu 1'den büyükse o pencere tekrar gelmiştir.
-
-Sorgu denemek için (kullanıcı ve şifre `.env`'den okunur):
+Sorgu denemek (kullanıcı ve şifre konteynerin ortamından okunur):
 
 ```powershell
-docker compose exec clickhouse clickhouse-client --database traffic --query "SELECT run_id, junction_id, window_start, avg_queue, processing_delay_ms, copies FROM traffic_metrics_dedup ORDER BY run_id, junction_id, window_start"
-docker compose exec clickhouse clickhouse-client --database traffic --query "SELECT topic, error, raw_message FROM kafka_rejected"
+docker compose exec clickhouse clickhouse-client --database traffic --query "SELECT run_id, junction_id, window_start, avg_queue, processing_delay_ms FROM traffic_metrics_dedup ORDER BY run_id, junction_id, window_start LIMIT 20"
+docker compose exec clickhouse clickhouse-client --database traffic --query "SELECT run_id, junction_id, plan_id, sim_time, end_to_end_ms FROM signal_events ORDER BY run_id, sim_time"
 ```
 
-**Bir koşuyu yeniden çalıştırmadan önce** o koşunun satırlarını silin. `run_id` aynı kalırsa
-(`senaryo_mod_tohum`) yeni koşunun pencereleri eskileriyle karışır ve `traffic_metrics_dedup` eski
-değerleri gösterir. Örnek, `s2_adaptive_1` için:
+**Bir koşuyu aynı kimlikle yeniden çalıştırmak:** Önce o koşunun satırlarını silin, yoksa yeni ve
+eski pencereler karışır. Örnek, `s2_adaptive_1` için (silme geri alınamaz):
 
 ```powershell
 docker compose exec clickhouse clickhouse-client --database traffic --param_run=s2_adaptive_1 --multiquery --query "DELETE FROM traffic_raw WHERE run_id = {run:String}; DELETE FROM traffic_metrics WHERE run_id = {run:String}; DELETE FROM signal_events WHERE run_id = {run:String};"
 ```
 
-**Şemayı değiştirmek:** `clickhouse-init` yalnızca olmayan tabloyu kurar (`IF NOT EXISTS`); var olan
-bir tablo ya da view SQL dosyası değişince kendiliğinden güncellenmez. Değişen nesneyi silin
-(`DROP VIEW mv_traffic_raw` gibi) ve `docker compose up clickhouse-init` çalıştırın. Asıl tabloyu
-silmek içindeki veriyi de siler.
+Silmek yerine `SIM_RUN_TAG` ile yeni bir kimlik vermek daha güvenlidir (bkz. [Tek koşu](#tek-koşu-sunum-ve-deneme-için)).
 
-### Grafana
-
-`http://localhost:3000` adresinde `.env`'deki `GRAFANA_ADMIN_USER` ve `GRAFANA_ADMIN_PASSWORD` ile giriş
-yapın. **Dashboards > Adaptif trafik sinyali** açılışta `dashboards/traffic.json`'dan kendiliğinden
-yüklenir; veri kaynağı `dashboards/provisioning/` dosyalarından kurulur, elle ayar gerekmez.
-
-| Bölüm | İçerik |
-|---|---|
-| Kavşakların anlık durumu | Her kavşağın son penceredeki kuyruğu (renkli) ve beklemesi; son pencere ve son veriden bu yana geçen süre |
-| Seçili sinyal planı | Her kavşağın `signal_events`'teki son planı, uygulandığı an ve uçtan uca gecikmesi |
-| Kuyruk ve bekleme | Kavşak başına bir çizgi, her nokta bir pencere |
-| Kontrol değişiklikleri | Kavşak başına bir şerit; plan her değiştiğinde renk değişir. Renkler koşudaki ilk görülme sırasına göre verilir (başlangıç planı yeşil, sonrakiler turuncu, mor, mavi …), plan adları ayar gerektirmez |
-| Gecikme | Uçtan uca gecikme (plan uygulandığı an − kararı tetikleyen ilk ölçümün üretildiği an; yalnızca adaptif modda) ve işleme gecikmesi (pencerenin ClickHouse'a varışı − penceredeki ilk ölçümün üretildiği an; iki modda da). Özet kutusu ve kavşak başına grafikler |
-
-- Üstteki **Koşu** listesinden koşu seçilir; en yeni koşu en üsttedir. Panel 5 sn'de bir yenilenir.
-- Zaman eksenindeki saat, pencerenin ilk kaydının üretildiği gerçek saattir. Eski bir koşuya bakarken
-  sağ üstteki zaman aralığını o koşunun saatine göre genişletin.
-- Kuyruk renk eşikleri (5 ve 10 araç) **geçicidir**; eşik dosyası hazır olunca onunla aynı yapılacak.
-- Grafana, ClickHouse'a salt okunur `grafana_ro` kullanıcısıyla bağlanır
-  (`infra/clickhouse/users.d/grafana_ro.xml`, şifre `.env`'de `CLICKHOUSE_GRAFANA_PASSWORD`). Bu
-  kullanıcı yalnızca `.env`'deki veritabanını okuyabilir. Yazamaz, silemez, Kafka tablolarından mesaj
-  çekemez, sorgu günlüklerini ve kullanıcı listesini göremez (`system.tables` gibi tablolarda yalnızca
-  okuyabildiği tabloları görür). Sorgu başına en çok 60 sn ve 512 MB kullanabilir.
-- Dashboard dosyadan geldiği için arayüzden kaydedilemez. Değişikliği **Share > Export > Save to file**
-  ile dışa aktarıp `dashboards/traffic.json` yerine koyun, sonra `docker compose restart grafana`.
-  Grafana dosyadaki değişikliği kendiliğinden görmez (Windows'ta klasör bağlamasından değişiklik
-  bildirimi gelmiyor); yeniden başlatma şart. Dashboard `grafana-data` volume'unda değil dosyada
-  durduğu için konteyner silinip yeniden kurulsa da geri gelir.
+**Şemayı değiştirmek:** `clickhouse-init` yalnızca olmayan tabloyu kurar; var olan bir tablo ya da
+view, SQL dosyası değişince kendiliğinden güncellenmez. Değişen nesneyi silip
+`docker compose up clickhouse-init` çalıştırın. Asıl tabloyu silmek içindeki veriyi de siler.
 
 ### Akışı sıfırlamak
 
 Kafka'daki mesajları ve Spark'ın konumunu birlikte siler; ClickHouse ve Grafana verisine dokunmaz.
-ClickHouse'un Kafka'da okuduğu yer de silinir; yeni mesajları baştan okur, eski satırları ise tutar.
+İkisi birlikte silinmelidir: biri kalırsa Spark'ın sakladığı konum Kafka'daki veriyle uyuşmaz.
+Geri alınamaz.
 
 ```powershell
 docker compose rm -sf kafka kafka-init spark
@@ -279,124 +608,47 @@ docker compose up -d
 ClickHouse'u da boşaltmak için ilk satıra `clickhouse`, ikinci satıra `yazlab-trafik_clickhouse-data`
 ekleyin; tablolar `up`'ta yeniden kurulur.
 
-## Testler
+## Güvenlik
 
-Pencere hesabının testleri Spark konteynerinde çalışır (yaklaşık 1 dakika):
-
-```powershell
-docker compose run --rm --no-deps -v "${PWD}/docs:/opt/docs:ro" spark /opt/spark/bin/spark-submit --master "local[2]" --py-files /opt/app/windowing.py,/opt/app/stream.py /opt/app/tests/test_windowing.py
-```
-
-Testler örnek dosyanın (`docs/ornek_raw.jsonl`) pencerelerini elle hesaplanmış değerlerle karşılaştırır.
-Ayrıca şunları denetler: art arda iki koşu, geç kayıt, bozuk kayıt, koşu sonunda son pencerenin
-yazılması, hiçbir pencerenin iki kez yazılmaması ve `traffic.metrics` mesajının sözleşmedeki alan, sıra
-ve tiplere uyması.
-
-## Deneyler (`simulation/experiments.py`)
-Tek bir koşu (örnek: S2, tohum 1, adaptif; hız katsayısı 5 ile ~6 dakika):
-
-```powershell
-docker compose run --rm runner python -u simulation/runner.py --scenario S2 --seed 1 --mode adaptive
-```
-
-Koşunun kimliği `s2_adaptive_1` olur; Grafana'da üstteki "Koşu" listesinden seçilir. `runner`
-"deney" profilindedir: `docker compose up -d` onu başlatmaz, yalnızca `docker compose run` başlatır.
-
-Aynı kimlikle ikinci kez koşmak ClickHouse'ta eski ve yeni satırları karıştırır. Koşuyu tekrarlarken
-kimliğe bir etiket ekleyin (harf, rakam ve `_ . : -`); aşağıdaki koşunun kimliği `s2_adaptive_1_b2` olur:
-
-```powershell
-docker compose run --rm -e SIM_RUN_TAG=b2 runner python -u simulation/runner.py --scenario S2 --seed 1 --mode adaptive
-```
-
-S1 ve S2 koşularının kullandığı rota dosyaları repodadır (`simulation/demand/s1_seed*.rou.xml`,
-`scripts/generate_s1.py` üretir); koşudan önce ayrıca bir şey üretmek gerekmez.
-
-### Sistem metrikleri (`analysis/system_metrics.sql`)
-
-Koşular bittikten sonra ClickHouse'taki verilerden akış hızını, sürekliliği ve gecikmeyi hesaplar.
-Hangi koşuların hesaplanacağı `--param_runs` ile düzenli ifade olarak verilir; aşağıdaki 18 deney
-koşusunu seçer (`'^s2_'` yalnız S2'yi):
-
-```powershell
-docker compose exec clickhouse clickhouse-client --database traffic --queries-file /analysis/system_metrics.sql --param_runs='^s[123]_(fixed|adaptive)_[0-9]+' --format PrettyCompactMonoBlock
-```
-
-| Tablo | Ne gösterir |
-|---|---|
-| 1. Akış hızı | Koşu başına ham kayıt, saniyede kayıt, beklenen kayda göre tamlık (%) |
-| 2. Süreklilik, ham | `seq` boşlukları ve tekrarları, kavşak başına kaydı olmayan simülasyon saniyeleri |
-| 3. Süreklilik, pencere | Gelmeyen, iki kez gelen ve eksik kayıtlı pencereler; dakikada pencere |
-| 4. Gecikme, koşu başına | Ham kaydın ClickHouse'a aktarımı, işleme ve uçtan uca gecikme (ms): ortalama, p50, p95, en yüksek |
-| 5. Mod başına | Sabit ve adaptif modun akış hızı ve gecikmesi, bütün ölçümler üzerinden |
-| 6. Reddedilen mesajlar | `kafka_rejected`'daki bozuk mesajlar, topic başına |
-
-Okurken bilinmesi gerekenler:
-
-- Koşunun ilk ve son penceresi kısmidir (simülasyon saniyesi 1–1800: ilk pencerede 59, `[1800,1860)`
-  penceresinde 1 kayıt). Bunlar "kısmi pencere" diye ayrı sayılır; kesinti, "iç eksik pencere"dir.
-- İşleme gecikmesi pencere süresini de içerir: 60 simülasyon saniyesi, hız katsayısı 5 ile ~12 gerçek
-  saniye. Koşunun son iki penceresi yeni kayıt gelmediği için 30 sn süre aşımıyla yazılır; en yüksek
-  değeri bunlar belirler, p50/p95 koşu ortasındaki gecikmeyi gösterir.
-- Uçtan uca gecikme yalnızca adaptif koşularda, plan değiştiğinde oluşur.
-
-### Sonuç analizi (`analysis/compare.py`)
-
-Sabit ve adaptif kontrolü karşılaştıran tabloları ve grafikleri üretir:
-
-- **Trafik:** koşu başına SUMO sonuçlarından (`simulation/traffic_metrics.py` çıktısı) senaryo × mod
-  için tohumların ortalaması ve adaptifin sabite göre yüzde değişimi. Bekleme, yolculuk süresi, kuyruk
-  ve duruşta azalış; geçen araç ve hızda artış iyileşmedir.
-- **Aynı araçlar:** trafik ortalamaları yalnızca yolculuğunu bitiren araçlardandır; adaptif mod daha
-  çok aracı bitirince ortalama yanıltabilir. Bu yüzden aynı tohumun iki modunda da yolculuğunu bitiren
-  araçlar, koşuların `tripinfo.xml` dosyalarından kimlikle eşleştirilip ayrıca karşılaştırılır.
-- **Sistem:** yukarıdaki sistem metrikleri sorguları, ClickHouse'tan.
-
-Docker içinde çalışır; bilgisayara Python paketi kurulmaz. Tek bağımlılık matplotlib; sürümler ve
-sha256 hash'leri `analysis/requirements.txt`'te sabit. ClickHouse'a salt okunur `grafana_ro`
-kullanıcısıyla bağlanır. İlk çalıştırmada imaj derlenir (~400 MB).
-
-Rapordaki tablo ve grafikler (`docs/report/figures/`) 18 `_b18` koşusundan şu komutla üretildi:
-
-```powershell
-docker compose run --rm analysis --trafik docs/report/figures/traffic_metrics_b18.csv --cikti docs/report/figures --kosular '_b18$'
-```
-
-Sistem metrikleri için koşuların ClickHouse'ta, aynı araçlar için `results/<run_id>/tripinfo.xml`'de
-olması gerekir. Yalnız trafik tabloları (ClickHouse ve `results/` olmadan):
-
-```powershell
-docker compose run --rm analysis --trafik docs/report/figures/traffic_metrics_b18.csv --kosular '_b18$' --sistem-yok --ayni-arac-yok
-```
-
-| Seçenek | Ne yapar |
-|---|---|
-| `--trafik <dosya>` | Trafik CSV'si (varsayılan `analysis/data/traffic_metrics.csv`, A'nın koşuları) |
-| `--cikti <klasör>` | Çıktı klasörü (varsayılan `results/analiz`, git dışı) |
-| `--kosular '<desen>'` | Hangi koşular, düzenli ifade (varsayılan 18 deney koşusu; `'^s2_'` yalnız S2) |
-| `--sistem-yok` | ClickHouse'a bağlanmaz, yalnız trafik tabloları |
-| `--tripinfo <klasör>` | Koşu klasörlerinin yeri, aynı araçlar için (varsayılan `results`) |
-| `--ayni-arac-yok` | Aynı araçlar karşılaştırmasını yapmaz |
-
-Çıktılar: `sonuclar.md` (bütün tablolar), `trafik_karsilastirma.csv`, `trafik_ayni_araclar.csv` (ve
-tohum başına `trafik_ayni_araclar_tohum.csv`), `sistem_*.csv`, gösterge başına `trafik_*.png` (senaryo
-başına sabit/adaptif çubukları, noktalar tek tek tohumlar) ve `sistem_gecikme.png`. Bir tohumun
-`tripinfo.xml`'i yoksa o tohum adıyla uyarı verilerek atlanır; bozuk XML ya da değerde betik durur.
-Trafik CSV'sindeki ve ClickHouse'taki koşular aynı değilse betik uyarır: sistem metrikleri yalnızca
-Kafka'dan geçen koşular için vardır. Bozuk ya da tekrarlanan satırda satır numarasıyla durur.
-
-
+- Bütün portlar yalnızca `127.0.0.1`'e açılır; Docker API ağa açılmaz.
+- Şifreler yalnızca `.env`'dedir; repoya `.env.example` girer.
+- Konteynerlerdeki uygulama süreçleri root olmayan kullanıcıyla çalışır.
+- Grafana ve analiz ClickHouse'a yalnızca okuma yetkisi olan `grafana_ro` kullanıcısıyla bağlanır
+  (`infra/clickhouse/users.d/grafana_ro.xml`). Bu kullanıcı yazamaz, silemez, Kafka tablolarından
+  mesaj çekemez; sorgu başına en çok 60 sn ve 512 MB kullanabilir.
+- Kafka'dan gelen veri güvenilmez kabul edilir; Spark ve ClickHouse aynı kuralla doğrular, bozuk
+  mesajlar `kafka_rejected`'a yazılır.
+- Sorgulara değer parametreyle verilir (`--param_`); metin birleştirmeyle sorgu kurulmaz.
+- Grafana'nın kullanım istatistiği gönderimi ve güncelleme kontrolü kapalıdır.
+- Kafka trafiği yalnızca Docker'ın iç ağında şifresizdir; yerel kurulum için bilinçli bir kabuldür.
 
 ## Sık karşılaşılan sorunlar
 
 **`.env eksik` hatası:** `.env` dosyası yok. `Copy-Item .env.example .env` çalıştırın.
 
-**Grafana açılmıyor ya da Spark paket indiremiyor, günlükte `x509: certificate signed by unknown authority`
-veya `PKIX path building failed`, Spark imajı derlenirken pip `CERTIFICATE_VERIFY_FAILED`:** HTTPS trafiğini araya girerek inceleyen bir antivirüs (ör. Norton
-Web Shield) kendi kök sertifikasını kullanıyor; konteynerler bu sertifikayı tanımıyor. TLS doğrulamasını
-kapatmayın. Bunun yerine antivirüsün kök sertifikasını yalnızca bu bilgisayarda konteynerlere tanıtın:
+**Port kullanımda (`port is already allocated`):** 3000, 8123 ya da 9094 portunu başka bir program
+kullanıyor. `.env`'de `GRAFANA_PORT`, `CLICKHOUSE_HTTP_PORT` ya da `KAFKA_EXTERNAL_PORT` değerini
+değiştirip `docker compose up -d` çalıştırın. Grafana'nın adresi de yeni porta göre değişir
+(ör. `http://localhost:3001`).
 
-1. Kök sertifikayı Windows'tan PEM olarak dışa aktarın: `certs/antivirus-root.crt`
+**Grafana şifresi kabul edilmiyor:** Grafana yönetici şifresini ilk açılışta kaydeder; `.env`'de
+sonradan yapılan değişiklik etkili olmaz. İlk açılıştaki şifreyi kullanın.
+
+**Grafana'da veri yok:** Koşu başlatılmamış olabilir ya da zaman aralığı koşunun saatini
+kapsamıyordur. Üstteki **Koşu** listesinden koşuyu seçin ve sağ üstteki zaman aralığını genişletin.
+ClickHouse'ta satır olup olmadığına [ClickHouse tabloları](#clickhouse-tabloları) bölümündeki
+sorgularla bakın.
+
+**`decision` sürekli yeniden başlıyor:** Kafka kapalıyken açılırsa bağlanamaz. Sistemi
+`docker compose up -d` ile bütün olarak başlatın.
+
+**Sertifika hataları: Grafana eklentisi kurulamıyor, Spark paket indiremiyor, imaj derlenirken pip
+`CERTIFICATE_VERIFY_FAILED` veriyor:** Günlükte `x509: certificate signed by unknown authority` ya da
+`PKIX path building failed` görünür. Nedeni, HTTPS trafiğini araya girerek inceleyen bir antivirüstür
+(ör. Norton Web Shield); konteynerler onun kök sertifikasını tanımaz. TLS doğrulamasını kapatmayın.
+Bunun yerine antivirüsün kök sertifikasını yalnızca kendi bilgisayarınızda konteynerlere tanıtın:
+
+1. Kök sertifikayı Windows'tan PEM olarak dışa aktarın ve `certs/antivirus-root.crt` olarak kaydedin
    (`certmgr.msc` > Güvenilen Kök Sertifika Yetkilileri > sertifika > Tüm Görevler > Dışarı Aktar >
    "Base-64 kodlanmış X.509").
 2. Spark (Java) için sertifika deposu oluşturun:
@@ -405,7 +657,8 @@ kapatmayın. Bunun yerine antivirüsün kök sertifikasını yalnızca bu bilgis
    docker run --rm --entrypoint sh -v "${PWD}/certs:/certs" apache/spark:4.3.0-scala2.13-java17-python3-ubuntu -c 'cp $JAVA_HOME/lib/security/cacerts /certs/truststore.jks && keytool -importcert -noprompt -alias antivirus-root -file /certs/antivirus-root.crt -keystore /certs/truststore.jks -storepass changeit'
    ```
 
-3. Repo kökünde `docker-compose.override.yml` oluşturun (Compose bunu kendiliğinden birleştirir):
+3. Repo kökünde `docker-compose.override.yml` dosyasını oluşturun (Compose onu kendiliğinden
+   birleştirir):
 
    ```yaml
    services:
@@ -422,15 +675,62 @@ kapatmayın. Bunun yerine antivirüsün kök sertifikasını yalnızca bu bilgis
          JAVA_TOOL_OPTIONS: -Djavax.net.ssl.trustStore=/etc/ssl/extra-certs/truststore.jks -Djavax.net.ssl.trustStorePassword=changeit
        volumes:
          - ./certs:/etc/ssl/extra-certs:ro
+     decision:
+       build:
+         secrets:
+           - extra_ca
+     runner:
+       build:
+         secrets:
+           - extra_ca
+     analysis:
+       build:
+         secrets:
+           - extra_ca
    secrets:
      extra_ca:
        file: ./certs/antivirus-root.crt
    ```
 
-   `extra_ca`, Spark imajı derlenirken pip'in paket indirmesi içindir (`streaming/Dockerfile`).
-   Sertifika yalnızca derleme anında kullanılır, imaja yazılmaz. İmaj daha önce sertifikasız
-   derlenmeye çalışıldıysa `docker compose build spark` ile yeniden derleyin.
+4. Daha önce sertifikasız derlenmeye çalışılan imajları yeniden derleyip sistemi açın:
 
-`certs/` ve `docker-compose.override.yml` `.gitignore`'dadır; repoya girmez, başka bilgisayarı etkilemez.
-`changeit`, Java sertifika deposunun herkesçe bilinen varsayılan şifresidir; depoda yalnızca açık
-sertifikalar bulunur.
+   ```powershell
+   docker compose build spark decision
+   docker compose up -d
+   ```
+
+`extra_ca`, imajlar derlenirken pip'in paket indirmesi içindir; sertifika yalnızca derleme anında
+kullanılır, imaja yazılmaz. `certs/` ve `docker-compose.override.yml` `.gitignore`'dadır; repoya
+girmez, başka bilgisayarı etkilemez. `changeit`, Java sertifika deposunun herkesçe bilinen varsayılan
+şifresidir; depoda yalnızca açık sertifikalar bulunur.
+
+## Rapor ve belgeler
+
+Rapor bölümleri `docs/report/` altındadır:
+
+| Bölüm | Dosya |
+|---|---|
+| Giriş: problem tanımı ve amaç | [00-giris-ve-problem-tanimi.md](docs/report/00-giris-ve-problem-tanimi.md) |
+| 1. Seçilen gerçek konum ve SUMO yol ağı | [01-konum-ve-ag.md](docs/report/01-konum-ve-ag.md) |
+| 2. Veri ve senaryo hazırlama | [02-veri-ve-senaryo-hazirlama.md](docs/report/02-veri-ve-senaryo-hazirlama.md) |
+| 3. Eşik mantığı ve sinyal kontrol kuralları | [03-threshold-mantigi.md](docs/report/03-threshold-mantigi.md) |
+| 4. Deneysel tasarım | [04-deneysel-tasarim.md](docs/report/04-deneysel-tasarim.md) |
+| 5. Yazılım mimarisi, veri hattı ve izleme | [05-veri-hatti-ve-izleme.md](docs/report/05-veri-hatti-ve-izleme.md) |
+| 6. Sonuçlar ve tartışma | [06-sonuclar-ve-tartisma.md](docs/report/06-sonuclar-ve-tartisma.md) |
+
+Diğer belgeler:
+
+| Belge | İçerik |
+|---|---|
+| [docs/sozlesme.md](docs/sozlesme.md) | Dört topic'in mesaj biçimi ve gecikme ölçümünün tanımı |
+| [docs/signal-plans.md](docs/signal-plans.md) | Sinyal planlarının faz süreleri |
+| [docs/threshold-tuning.md](docs/threshold-tuning.md) | Eşik değerlerinin ayarlanma notları |
+| [docs/s1-baseline.md](docs/s1-baseline.md), [docs/s2-s3-scenarios.md](docs/s2-s3-scenarios.md) | Senaryoların üretimi ve doğrulanması |
+| [docs/docker-services.md](docs/docker-services.md) | `runner` ve `decision` servislerinin Docker notları |
+
+## Atıflar
+
+- Harita verisi: © OpenStreetMap katkıcıları, [Open Database License (ODbL)](https://opendatacommons.org/licenses/odbl/).
+- Simülasyon: [Eclipse SUMO](https://eclipse.dev/sumo/).
+- Diğer bütün açık kaynak bileşenler ve sürümleri [Kullanılan teknolojiler](#kullanılan-teknolojiler)
+  tablosundadır.
