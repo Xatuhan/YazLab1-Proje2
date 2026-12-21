@@ -1,0 +1,324 @@
+# Tüm servisler: docker compose up -d
+# Ayarlar .env dosyasından okunur (.env.example kopyalanarak oluşturulur).
+name: yazlab-trafik
+
+services:
+  # Tek düğümlü Kafka, KRaft modu (ayrı Zookeeper yok).
+  # Temel: apache/kafka resmi örneği, docker/examples/.../single-node/plaintext
+  kafka:
+    image: apache/kafka:4.3.2
+    hostname: kafka
+    # Sınır: Java yığını 1 GB'a sabit; konteyner bilgisayarın tamamını tüketemez
+    mem_limit: 1536m
+    cpus: 1
+    ports:
+      # Yalnızca bu bilgisayardan erişim (A'nın yerel üreticisi için); ağa açık değil.
+      - "127.0.0.1:${KAFKA_EXTERNAL_PORT:?.env eksik}:9094"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      # INTERNAL: konteynerler arası (kafka:9092)
+      # EXTERNAL: bilgisayardan (localhost:9094)
+      # CONTROLLER: Kafka'nın kendi iç yönetimi, dışarı açılmaz
+      KAFKA_LISTENERS: INTERNAL://:9092,EXTERNAL://:9094,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:${KAFKA_EXTERNAL_PORT}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      CLUSTER_ID: 4L6g3nShT-eMCtK--X86sw
+      # Tek düğümde iç topic'lerin çoğaltma sayısı 1 olmalı
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      # Topic'ler yalnızca kafka-init ile oluşur; yanlış yazılmış ad sessizce topic açmaz
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      # Kalıcı: Spark checkpoint'iyle birlikte saklanır; biri silinip öbürü kalırsa ofsetler uyuşmaz
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:9092 > /dev/null 2>&1"]
+      # Kontrol her seferinde bir Java süreci açar (~3 sn, 1 çekirdek). Açılışta 5 sn'de bir,
+      # sonra 60 sn'de bir çalışır; 5 sn'de bir sürekli çalışınca boşta ~1,5 çekirdek harcıyordu.
+      start_period: 60s
+      start_interval: 5s
+      interval: 60s
+      timeout: 10s
+      retries: 3
+
+  # Tek seferlik: sözleşmedeki 4 topic'i .env'deki adlarla oluşturur, sonra kapanır.
+  kafka-init:
+    image: apache/kafka:4.3.2
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      PARTITIONS: ${KAFKA_PARTITIONS:?.env eksik}
+      TOPICS: >-
+        ${TOPIC_TRAFFIC_RAW:?.env eksik}
+        ${TOPIC_TRAFFIC_METRICS:?.env eksik}
+        ${TOPIC_SIGNAL_COMMANDS:?.env eksik}
+        ${TOPIC_SIGNAL_EVENTS:?.env eksik}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        for t in $$TOPICS; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 \
+            --create --if-not-exists --topic "$$t" \
+            --partitions "$$PARTITIONS" --replication-factor 1
+        done
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list
+    restart: "no"
+
+  # Analitik / zaman serisi deposu. Tabloları clickhouse-init kurar; Kafka'dan kendisi okur.
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.8.55.16
+    hostname: clickhouse
+    # Sınır: ClickHouse bellek kullanımını bu sınıra göre ayarlar
+    mem_limit: 2g
+    cpus: 2
+    ports:
+      # HTTP arayüzü: analiz betiği ve elle sorgu için, yalnızca bu bilgisayardan.
+      # Native port (9000) dışarı açılmaz; Grafana ona Docker ağı içinden bağlanır.
+      - "127.0.0.1:${CLICKHOUSE_HTTP_PORT:?.env eksik}:8123"
+    environment:
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:?.env eksik}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:?.env eksik}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?.env eksik}
+      # Grafana'nın salt okunur kullanıcısı (infra/clickhouse/users.d/grafana_ro.xml bunları okur)
+      CLICKHOUSE_GRAFANA_USER_PASSWORD: ${CLICKHOUSE_GRAFANA_PASSWORD:?.env eksik}
+      CLICKHOUSE_GRAFANA_GRANT: "GRANT SELECT ON `${CLICKHOUSE_DB}`.*"
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      - ./infra/clickhouse/users.d/grafana_ro.xml:/etc/clickhouse-server/users.d/grafana_ro.xml:ro
+      # Analiz sorguları (analysis/*.sql), clickhouse-client --queries-file ile çalıştırılır
+      - ./analysis:/analysis:ro
+    healthcheck:
+      # clickhouse-client kullanıcı adını ve şifreyi CLICKHOUSE_USER / CLICKHOUSE_PASSWORD ortam
+      # değişkenlerinden kendisi okur; şifre komut satırına (süreç listesine) yazılmaz.
+      test: ["CMD-SHELL", "clickhouse-client --query 'SELECT 1'"]
+      # Açılışta 5 sn'de bir, sonra 60 sn'de bir (boşta gereksiz işlemci kullanmasın)
+      start_period: 60s
+      start_interval: 5s
+      interval: 60s
+      timeout: 10s
+      retries: 3
+
+  # Tek seferlik: infra/clickhouse/schema/*.sql dosyalarını .env'deki veritabanında çalıştırır, sonra
+  # kapanır. Her `up`'ta çalışır; komutlar IF NOT EXISTS olduğu için var olan tabloya dokunmaz.
+  # (İmajın kendi ilk açılış klasörü kullanılmadı: yalnızca boş volume'da çalışır ve veritabanı seçmez.)
+  clickhouse-init:
+    image: clickhouse/clickhouse-server:26.8.55.16
+    mem_limit: 512m
+    cpus: 1
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+      # Kafka tabloları açılırken topic'ler var olmalı (otomatik topic açma kapalı)
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      # clickhouse-client kullanıcı ve şifreyi bu değişkenlerden okur (komut satırında görünmez)
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:?.env eksik}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?.env eksik}
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:?.env eksik}
+      # SQL'deki __AD__ yer tutucularına yazılır
+      KAFKA_BOOTSTRAP: kafka:9092
+      TOPIC_TRAFFIC_RAW: ${TOPIC_TRAFFIC_RAW:?.env eksik}
+      TOPIC_TRAFFIC_METRICS: ${TOPIC_TRAFFIC_METRICS:?.env eksik}
+      TOPIC_SIGNAL_EVENTS: ${TOPIC_SIGNAL_EVENTS:?.env eksik}
+    volumes:
+      - ./infra/clickhouse/schema:/schema:ro
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        # Değerler SQL metnine girdiği için yalnızca güvenli karakterlere izin verilir
+        for v in KAFKA_BOOTSTRAP TOPIC_TRAFFIC_RAW TOPIC_TRAFFIC_METRICS TOPIC_SIGNAL_EVENTS; do
+          eval "val=\$$$$v"
+          if ! printf '%s' "$$val" | grep -Eq '^[A-Za-z0-9._:-]+$$'; then
+            echo "Geçersiz değer: $$v (yalnızca harf, rakam ve . _ - : olabilir)"; exit 1
+          fi
+        done
+        for f in /schema/*.sql; do
+          echo "çalışıyor: $$f"
+          sed -e "s|__KAFKA_BOOTSTRAP__|$$KAFKA_BOOTSTRAP|g" \
+              -e "s|__TOPIC_TRAFFIC_RAW__|$$TOPIC_TRAFFIC_RAW|g" \
+              -e "s|__TOPIC_TRAFFIC_METRICS__|$$TOPIC_TRAFFIC_METRICS|g" \
+              -e "s|__TOPIC_SIGNAL_EVENTS__|$$TOPIC_SIGNAL_EVENTS|g" "$$f" \
+            | clickhouse-client --host clickhouse --database "$$CLICKHOUSE_DB" --multiquery
+        done
+        clickhouse-client --host clickhouse --database "$$CLICKHOUSE_DB" --query "SHOW TABLES"
+    restart: "no"
+
+  # Dashboard. Veri kaynağı ve dashboard klasörü dosyayla tanımlı (dashboards/provisioning/).
+  grafana:
+    image: grafana/grafana:13.3.2
+    mem_limit: 512m
+    cpus: 1
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:?.env eksik}:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:?.env eksik}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?.env eksik}
+      # Eklenti Grafana açılmadan önce (senkron) kurulur; sürüm sabit.
+      GF_PLUGINS_PREINSTALL_SYNC: grafana-clickhouse-datasource@4.25.0
+      # Dışarıya kullanım istatistiği gönderme ve güncelleme kontrolü kapalı
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      # Veri kaynağı dosyası bu değişkenleri okur. Grafana yalnızca salt okunur kullanıcıyı bilir;
+      # şema kuran tam yetkili kullanıcının şifresi bu konteynere verilmez.
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB}
+      CLICKHOUSE_GRAFANA_PASSWORD: ${CLICKHOUSE_GRAFANA_PASSWORD:?.env eksik}
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./dashboards/provisioning:/etc/grafana/provisioning:ro
+      - ./dashboards:/etc/grafana/dashboards:ro
+
+  # Spark Structured Streaming: traffic.raw'ı okur, kavşak göstergelerini hesaplar. Karar vermez.
+  spark:
+    # apache/spark:4.3.0 + sabit sürümlü pandas/pyarrow (streaming/Dockerfile). İlk açılışta derlenir.
+    build:
+      context: ./streaming
+    image: yazlab-trafik/spark:4.3.0-pandas2.3.3
+    # Sınır: 2 çekirdek, 2 GB (aşağıdaki local[2] ile uyumlu)
+    mem_limit: 2g
+    cpus: 2
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      TOPIC_TRAFFIC_RAW: ${TOPIC_TRAFFIC_RAW:?.env eksik}
+      TOPIC_TRAFFIC_METRICS: ${TOPIC_TRAFFIC_METRICS:?.env eksik}
+      # Okunan ofsetler ve (koşu, kavşak) durumları; yeniden başlatınca kaldığı yerden devam eder
+      SPARK_CHECKPOINT_DIR: /opt/spark/checkpoint/metrics
+      SPARK_STARTING_OFFSETS: ${SPARK_STARTING_OFFSETS:?.env eksik}
+      METRICS_WINDOW_SECONDS: ${METRICS_WINDOW_SECONDS:?.env eksik}
+      METRICS_LATENESS_SECONDS: ${METRICS_LATENESS_SECONDS:?.env eksik}
+      METRICS_IDLE_TIMEOUT_SECONDS: ${METRICS_IDLE_TIMEOUT_SECONDS:?.env eksik}
+      METRICS_TRIGGER_SECONDS: ${METRICS_TRIGGER_SECONDS:?.env eksik}
+    volumes:
+      - ./streaming:/opt/app:ro
+      # İndirilen paketler (.ivy2); klasörün sahibi spark kullanıcısı
+      - spark-work:/opt/spark/work-dir
+      # Checkpoint ayrı volume'da: akışı sıfırlarken paket önbelleği silinmez (README > Akışı sıfırlamak)
+      - spark-checkpoint:/opt/spark/checkpoint
+    command:
+      - /opt/spark/bin/spark-submit
+      - --master
+      - local[2]
+      # Kafka bağlayıcısı Spark'la aynı sürümde (4.3.0, Scala 2.13)
+      - --packages
+      - org.apache.spark:spark-sql-kafka-0-10_2.13:4.3.0
+      - --conf
+      - spark.jars.ivy=/opt/spark/work-dir/.ivy2
+      # Durum (koşu, kavşak) karıştırma bölümü sayısı = çekirdek sayısı. Varsayılan 200'de her
+      # parti (veri yokken de) 200 görev + Python işçisi açıyordu: boşta ~%166 işlemci, parti ~13,7 sn.
+      # Checkpoint açıldıktan sonra değiştirilemez (Spark ilk değeri saklar).
+      - --conf
+      - spark.sql.shuffle.partitions=2
+      # Pencere modülü Python işçi süreçlerine de gönderilir
+      - --py-files
+      - /opt/app/windowing.py
+      - /opt/app/stream.py
+
+  # Eşik tabanlı karar servisi (A): traffic.metrics'i okur, adaptif koşularda signal.commands yazar.
+  # Sabit koşuları run_id'deki "_fixed_" ile tanır ve onlara komut göndermez. Tanım: docs/docker-services.md
+  decision:
+    build:
+      context: .
+      dockerfile: decision/Dockerfile
+    image: yazlab-trafik/decision:py3.12
+    mem_limit: 512m
+    cpus: 1
+    # İmaj root kullanıcısıyla geliyor; servis yalnızca okur, root yetkisine ihtiyacı yok
+    user: "1000:1000"
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      TOPIC_TRAFFIC_METRICS: ${TOPIC_TRAFFIC_METRICS:?.env eksik}
+      TOPIC_SIGNAL_COMMANDS: ${TOPIC_SIGNAL_COMMANDS:?.env eksik}
+      DECISION_GROUP_ID: ${DECISION_GROUP_ID:-decision-service}
+      DECISION_MODE: ${DECISION_MODE:-}
+    volumes:
+      - ./config:/app/config:ro
+    restart: unless-stopped
+
+  # SUMO + TraCI koşucusu (A): traffic.raw ve signal.events yazar, adaptif modda signal.commands'ı
+  # uygular. Her koşu ayrı başlatılır (README > Deneyler); "deney" profilinde olduğu için
+  # `docker compose up -d` onu başlatmaz, `docker compose run --rm runner …` başlatır.
+  runner:
+    build:
+      context: .
+      dockerfile: simulation/Dockerfile
+    image: yazlab-trafik/runner:sumo1.29
+    profiles: ["deney"]
+    mem_limit: 1536m
+    cpus: 2
+    user: "1000:1000"
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      TOPIC_TRAFFIC_RAW: ${TOPIC_TRAFFIC_RAW:?.env eksik}
+      TOPIC_SIGNAL_COMMANDS: ${TOPIC_SIGNAL_COMMANDS:?.env eksik}
+      TOPIC_SIGNAL_EVENTS: ${TOPIC_SIGNAL_EVENTS:?.env eksik}
+      SIM_SCENARIO: ${SIM_SCENARIO:-S1}
+      SIM_SEED: ${SIM_SEED:-1}
+      SIM_MODE: ${SIM_MODE:-fixed}
+      SIM_SPEED_FACTOR: ${SIM_SPEED_FACTOR:-5}
+      # Root olmayan kullanıcının ev klasörü yok; SUMO ve Python geçici dosyaları buraya yazar
+      HOME: /tmp
+    volumes:
+      - ./config:/app/config:ro
+      # Koşu çıktıları results/<run_id>/'ye yazılır (rota dosyaları imajdaki simulation/demand/'dadır)
+      - ./results:/app/results
+    restart: "no"
+
+  # Sonuç analizi: sabit/adaptif karşılaştırma tabloları ve grafikleri (README > Deneyler).
+  # "analiz" profilinde; yalnızca `docker compose run --rm analysis …` ile çalışır.
+  # ClickHouse'a salt okunur grafana_ro kullanıcısıyla bağlanır; tam yetkili şifre verilmez.
+  analysis:
+    build:
+      context: .
+      dockerfile: analysis/Dockerfile
+    image: yazlab-trafik/analysis:py3.12
+    profiles: ["analiz"]
+    mem_limit: 1g
+    cpus: 1
+    user: "1000:1000"
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    environment:
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:?.env eksik}
+      CLICKHOUSE_RO_USER: grafana_ro
+      CLICKHOUSE_RO_PASSWORD: ${CLICKHOUSE_GRAFANA_PASSWORD:?.env eksik}
+    volumes:
+      - ./analysis:/app/analysis:ro
+      # Girdi olarak koşu çıktıları ve varsayılan çıktı klasörü (results/analiz)
+      - ./results:/app/results
+      # Rapor için çıktı yeri (--cikti docs/report/figures)
+      - ./docs/report/figures:/app/docs/report/figures
+    restart: "no"
+
+volumes:
+  kafka-data:
+  clickhouse-data:
+  grafana-data:
+  spark-work:
+  spark-checkpoint:

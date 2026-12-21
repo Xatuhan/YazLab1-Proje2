@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<additional xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://sumo.dlr.de/xsd/additional_file.xsd">
+  <!--
+    K1: Kunye Sokak - Sahil Bulvari
+    Static reference ("normal") uses netconvert's nominal 90s phase durations.
+    "normal" is placed last per junction so SUMO activates it by default at t=0.
+  -->
+  <tlLogic id="cluster_13158426526_13158426543_1842915369_2229990893" type="static" programID="anayol" offset="0">
+    <phase duration="49" state="rrrGGGgGGrr"/>
+    <phase duration="6" state="rrryyyyGGrr"/>
+    <phase duration="8" state="rrrrrrrGGGG"/>
+    <phase duration="6" state="rrrrrrryyyy"/>
+    <phase duration="15" state="GGgGrrrrrrr"/>
+    <phase duration="6" state="yyyGrrrrrrr"/>
+  </tlLogic>
+  <tlLogic id="cluster_13158426526_13158426543_1842915369_2229990893" type="static" programID="yanyol" offset="0">
+    <phase duration="18" state="rrrGGGgGGrr"/>
+    <phase duration="6" state="rrryyyyGGrr"/>
+    <phase duration="6" state="rrrrrrrGGGG"/>
+    <phase duration="6" state="rrrrrrryyyy"/>
+    <phase duration="48" state="GGgGrrrrrrr"/>
+    <phase duration="6" state="yyyGrrrrrrr"/>
+  </tlLogic>
+  <tlLogic id="cluster_13158426526_13158426543_1842915369_2229990893" type="static" programID="normal" offset="0">
+    <phase duration="33" state="rrrGGGgGGrr"/>
+    <phase duration="6" state="rrryyyyGGrr"/>
+    <phase duration="6" state="rrrrrrrGGGG"/>
+    <phase duration="6" state="rrrrrrryyyy"/>
+    <phase duration="33" state="GGgGrrrrrrr"/>
+    <phase duration="6" state="yyyGrrrrrrr"/>
+  </tlLogic>
+
+  <!-- K2: Bekci Sokak - Sahil Bulvari -->
+  <tlLogic id="cluster_13158426525_13158426532_13158426556_1842915393_#1more" type="static" programID="anayol" offset="0">
+    <phase duration="58" state="rrGGgGG"/>
+    <phase duration="6" state="rryyyyy"/>
+    <phase duration="20" state="GGrrrrr"/>
+    <phase duration="6" state="yyrrrrr"/>
+  </tlLogic>
+  <tlLogic id="cluster_13158426525_13158426532_13158426556_1842915393_#1more" type="static" programID="yanyol" offset="0">
+    <phase duration="24" state="rrGGgGG"/>
+    <phase duration="6" state="rryyyyy"/>
+    <phase duration="54" state="GGrrrrr"/>
+    <phase duration="6" state="yyrrrrr"/>
+  </tlLogic>
+  <tlLogic id="cluster_13158426525_13158426532_13158426556_1842915393_#1more" type="static" programID="normal" offset="0">
+    <phase duration="39" state="rrGGgGG"/>
+    <phase duration="6" state="rryyyyy"/>
+    <phase duration="39" state="GGrrrrr"/>
+    <phase duration="6" state="yyrrrrr"/>
+  </tlLogic>
+
+  <!-- K3: Istasyon Caddesi / servis erisimi - Sahil Bulvari -->
+  <tlLogic id="joinedS_13158426553_cluster_13158426529_13158426538_1842915337_2229990796_#1more" type="static" programID="anayol" offset="0">
+    <phase duration="58" state="GGGGGrrGGGgg"/>
+    <phase duration="6" state="GGGGGrrGyyyy"/>
+    <phase duration="20" state="GGGGGGgGrrrr"/>
+    <phase duration="6" state="GGGGGyyGrrrr"/>
+  </tlLogic>
+  <tlLogic id="joinedS_13158426553_cluster_13158426529_13158426538_1842915337_2229990796_#1more" type="static" programID="yanyol" offset="0">
+    <phase duration="24" state="GGGGGrrGGGgg"/>
+    <phase duration="6" state="GGGGGrrGyyyy"/>
+    <phase duration="54" state="GGGGGGgGrrrr"/>
+    <phase duration="6" state="GGGGGyyGrrrr"/>
+  </tlLogic>
+  <tlLogic id="joinedS_13158426553_cluster_13158426529_13158426538_1842915337_2229990796_#1more" type="static" programID="normal" offset="0">
+    <phase duration="39" state="GGGGGrrGGGgg"/>
+    <phase duration="6" state="GGGGGrrGyyyy"/>
+    <phase duration="39" state="GGGGGGgGrrrr"/>
+    <phase duration="6" state="GGGGGyyGrrrr"/>
+  </tlLogic>
+</additional>

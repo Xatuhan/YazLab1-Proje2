@@ -1,0 +1,62 @@
+<!--
+  Grafana'nın bağlandığı salt okunur kullanıcı. Şema kuran tam yetkili kullanıcı (.env: CLICKHOUSE_USER)
+  Grafana'da kullanılmaz.
+
+  Değerler ClickHouse açılırken ortam değişkenlerinden okunur (docker-compose.yml > clickhouse):
+    CLICKHOUSE_GRAFANA_USER_PASSWORD  şifre (.env: CLICKHOUSE_GRAFANA_PASSWORD)
+    CLICKHOUSE_GRAFANA_GRANT          yalnızca .env'deki veritabanında SELECT yetkisi
+-->
+<clickhouse>
+  <profiles>
+    <grafana_ro>
+      <!-- 2: yalnızca okuma. Ayar değiştirmeye izin var, çünkü Grafana'nın ClickHouse eklentisi her
+           sorguda max_execution_time gönderiyor (1 olunca bütün paneller hata veriyor). Ayarlar
+           aşağıdaki kısıtlarla sınırlı; readonly ayarının kendisi bu modda değiştirilemez. -->
+      <readonly>2</readonly>
+      <!-- Bir panel sorgusu sunucuyu yoramaz: süre, bellek ve sonuç satırı sınırı -->
+      <max_execution_time>30</max_execution_time>
+      <max_memory_usage>536870912</max_memory_usage>
+      <max_result_rows>100000</max_result_rows>
+      <result_overflow_mode>throw</result_overflow_mode>
+      <constraints>
+        <!-- Alt sınır da gerekli: bu ayarlarda 0 "sınırsız" demek ve üst sınırı aşmış sayılmıyor -->
+        <max_execution_time><min>1</min><max>60</max></max_execution_time>
+        <max_memory_usage><min>1048576</min><max>536870912</max></max_memory_usage>
+        <max_result_rows><min>1</min><max>100000</max></max_result_rows>
+        <result_overflow_mode><readonly/></result_overflow_mode>
+        <!-- Kafka motorlu tablodan doğrudan okumak mesajı tüketip asıl tablodan kaçırır -->
+        <stream_like_engine_allow_direct_select><readonly/></stream_like_engine_allow_direct_select>
+      </constraints>
+    </grafana_ro>
+  </profiles>
+
+  <quotas>
+    <grafana_ro>
+      <!-- Dakikada en çok 600 sorgu (5 sn yenilemede tek pencere ~10 panel x 12 = 120) -->
+      <interval>
+        <duration>60</duration>
+        <queries>600</queries>
+        <errors>100</errors>
+        <result_rows>0</result_rows>
+        <read_rows>0</read_rows>
+        <execution_time>0</execution_time>
+      </interval>
+    </grafana_ro>
+  </quotas>
+
+  <users>
+    <grafana_ro>
+      <password from_env="CLICKHOUSE_GRAFANA_USER_PASSWORD"/>
+      <profile>grafana_ro</profile>
+      <quota>grafana_ro</quota>
+      <!-- ClickHouse portları yalnızca 127.0.0.1'e açık; Grafana Docker ağından bağlanır -->
+      <networks>
+        <ip>::/0</ip>
+      </networks>
+      <access_management>0</access_management>
+      <grants>
+        <query from_env="CLICKHOUSE_GRAFANA_GRANT"/>
+      </grants>
+    </grafana_ro>
+  </users>
+</clickhouse>

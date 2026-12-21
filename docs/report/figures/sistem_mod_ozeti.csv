@@ -1,0 +1,3 @@
+mod,kosu,kayit_per_sn_ort,aktarim_p50,aktarim_p95,isleme_tam_p50,isleme_tam_p95,plan_degisimi,uctan_uca_p50,uctan_uca_p95
+adaptive,9,14.96,532,993,14958,16044,13,14430,14642
+fixed,9,14.95,532,995,15140,16201,0,\N,\N

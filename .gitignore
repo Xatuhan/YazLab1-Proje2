@@ -1,0 +1,21 @@
+# Sırlar: gerçek ayarlar repoya girmez, yalnızca .env.example girer
+.env
+
+# Python sanal ortamı ve önbellekleri
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Yalnızca bu bilgisayara özel ayarlar (ör. antivirüs kök sertifikası), repoya girmez
+docker-compose.override.yml
+certs/
+
+# Simülasyon çıktıları (büyük dosyalar; yalnızca özet CSV commit'lenir)
+results/
+
+# SUMO yerel çıktıları (simulation/pendik_osm altında üretilir)
+simulation/pendik_osm/edgeData.xml
+simulation/pendik_osm/osm_project.stats.xml
+simulation/pendik_osm/osm_project.tripinfos.xml
+simulation/pendik_osm/osm.passenger.rou.xml

@@ -1,0 +1,40 @@
+schema_version: 1
+
+simulation:
+  begin_seconds: 0
+  duration_seconds: 1800
+  step_length_seconds: 1
+  seeds: [1, 2, 3]
+
+flow_window:
+  begin_seconds: 600
+  end_seconds: 1200
+  vehicle_type: veh_passenger # Defined by the S1 randomTrips route file.
+  departure_lane: best
+  departure_speed: max
+
+scenarios:
+  S2:
+    description: Increased Sahil Bulvarı flow from K1 through K2 and K3.
+    flow_id: s2_mainline
+    period_seconds: 2.0
+    route_edges:
+      - "173490331"
+      - "173490327#1"
+      - "173490327#3"
+      - "173490327#4"
+      - "880759187#0"
+      - "880759187#1"
+      - "860709474#0"
+
+  S3:
+    description: Increased Bekçi Sokak inflow to K2, then eastbound on Sahil Bulvarı.
+    flow_id: s3_k2_side_road
+    period_seconds: 2.0
+    route_edges:
+      - "213280366#2"
+      - "-653978200#0"
+      - "-860709483#0"
+      - "213268474#0"
+      - "213268474#1"
+      - "880759187#0"

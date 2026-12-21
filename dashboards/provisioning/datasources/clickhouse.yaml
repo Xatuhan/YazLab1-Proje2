@@ -1,0 +1,23 @@
+# ClickHouse veri kaynağı: Grafana açılışta bu dosyadan kurar (elle ayar gerekmez).
+# Kullanıcı salt okunurdur (infra/clickhouse/users.d/grafana_ro.xml); şifre .env'den
+# (CLICKHOUSE_GRAFANA_PASSWORD) konteynerin ortam değişkeniyle gelir.
+apiVersion: 1
+
+datasources:
+  - name: ClickHouse
+    uid: clickhouse
+    type: grafana-clickhouse-datasource
+    isDefault: true
+    editable: false
+    jsonData:
+      host: clickhouse
+      port: 9000
+      protocol: native
+      username: grafana_ro
+      defaultDatabase: $CLICKHOUSE_DB
+      # Eklenti bu süreyi her sorguda max_execution_time olarak gönderir; ClickHouse kullanıcısı
+      # 60 sn'den büyüğünü kabul etmez (grafana_ro.xml).
+      queryTimeout: "30"
+      dialTimeout: "10"
+    secureJsonData:
+      password: $CLICKHOUSE_GRAFANA_PASSWORD

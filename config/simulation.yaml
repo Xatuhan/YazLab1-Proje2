@@ -1,0 +1,30 @@
+# Shared baseline values for the scenario runner.
+simulation:
+  begin_seconds: 0
+  duration_seconds: 1800
+  step_length_seconds: 1
+  speed_factor: 5 # Real-time multiplier: 1800s takes ~6 min (360s); 0 disables pacing.
+  random_seed: 42
+  default_scenario: S1
+  default_seed: 1
+  default_mode: fixed
+  scenarios: [S1, S2, S3]
+  seeds: [1, 2, 3]
+  modes: [fixed, adaptive]
+  sumocfg_dir: simulation/pendik_osm
+  sumocfg_pattern: "{scenario}_seed{seed}.sumocfg"
+  plans_file: simulation/net/plans.add.xml
+  initial_plan_id: normal
+  results_dir: results
+traffic_demand:
+  random_seed: 42
+telemetry:
+  raw_sample_interval_seconds: 1 # B's example has 60 raw records per 60-second window.
+  occupancy:
+    raw_scale: fraction_0_to_1 # SUMO 1.29 probe: 5.0 m / 21.89 m = 0.2284.
+    published_scale: percent_0_to_100
+    junction_aggregation: lane_length_weighted_mean
+    aggregation_formula: "100 * sum(raw_lane_occupancy * lane_length_m) / sum(lane_length_m)"
+kafka:
+  local_host: localhost # Combined with KAFKA_EXTERNAL_PORT when KAFKA_BOOTSTRAP is unset.
+# The metrics window duration stays in .env, as specified by the A/B agreement.
