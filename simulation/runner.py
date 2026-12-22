@@ -499,6 +499,169 @@ def pace_step(step_started: float, target_wall_seconds: float) -> None:
         time.sleep(remaining)
 
 
+class JunctionStats:
+    """Running totals of one junction's raw samples, reported at the end of a run."""
+
+    def __init__(self) -> None:
+        self.samples = 0
+        self.queue_sum = 0.0
+        self.queue_max = 0.0
+        self.waiting_sum = 0.0
+        self.waiting_max = 0.0
+        self.speed_sum = 0.0
+        self.occupancy_sum = 0.0
+        self.occupancy_max = 0.0
+
+    def add(self, record: dict) -> None:
+        self.samples += 1
+        self.queue_sum += record["queue"]
+        self.queue_max = max(self.queue_max, record["queue"])
+        self.waiting_sum += record["waiting"]
+        self.waiting_max = max(self.waiting_max, record["waiting"])
+        self.speed_sum += record["speed"]
+        self.occupancy_sum += record["occupancy"]
+        self.occupancy_max = max(self.occupancy_max, record["occupancy"])
+
+    def summary(self) -> str:
+        n = self.samples or 1
+        return (
+            f"samples={self.samples} "
+            f"avg_queue={self.queue_sum / n:.3f} (max={int(self.queue_max)}) "
+            f"avg_waiting={self.waiting_sum / n:.3f}s (max={self.waiting_max:.1f}s) "
+            f"avg_speed={self.speed_sum / n:.3f}m/s "
+            f"avg_occ={self.occupancy_sum / n:.3f}% (max={self.occupancy_max:.2f}%)"
+        )
+
+
+class SimulationLoop:
+    """Advance one open SUMO run: apply signal commands, publish telemetry, and keep the pace."""
+
+    def __init__(
+        self,
+        conn: traci.Connection,
+        settings: RunSettings,
+        junctions: dict,
+        publisher: KafkaJsonPublisher | None,
+        command_consumer: SignalCommandConsumer | None,
+        log_interval: int,
+    ) -> None:
+        self._conn = conn
+        self._settings = settings
+        self._junctions = junctions
+        self._publisher = publisher
+        # Fixed runs never apply commands, even if a consumer is supplied.
+        self._command_consumer = command_consumer if settings.mode == "adaptive" else None
+        self._log_interval = log_interval
+        self._sample_steps = max(1, round(settings.sample_interval_seconds / settings.step_length_seconds))
+        self._step_wall_seconds = (
+            settings.step_length_seconds / settings.speed_factor if settings.speed_factor > 0 else 0.0
+        )
+        self._valid_plans: dict[str, set[str]] = {}
+        self._lane_lengths: dict[str, float] = {}
+        self.step_count = 0
+        self.message_count = 0
+        self.applied_commands = 0
+        self.stats = {jid: JunctionStats() for jid in junctions}
+
+    def run(self, max_steps: int | None = None) -> None:
+        self._valid_plans = initialize_signals(self._conn, self._junctions, self._settings, self._publisher)
+        self._lane_lengths = cache_lane_lengths(self._conn, self._junctions)
+        while self._conn.simulation.getTime() < self._settings.duration_seconds:
+            if max_steps is not None and self.step_count >= max_steps:
+                break
+            step_started = time.monotonic()
+            self._step()
+            pace_step(step_started, self._step_wall_seconds)
+
+    def _step(self) -> None:
+        self._conn.simulationStep()
+        self.step_count += 1
+        sim_time = self._conn.simulation.getTime()
+        self._apply_commands(sim_time)
+        if self.step_count % self._sample_steps == 0:
+            records = [self._sample(jid, sim_time) for jid in self._junctions]
+            self._log_progress(sim_time, records)
+
+    def _apply_commands(self, sim_time: float) -> None:
+        commands = self._command_consumer.poll_commands() if self._command_consumer is not None else []
+        if commands:
+            self.applied_commands += apply_signal_commands(
+                conn=self._conn,
+                commands=commands,
+                junctions=self._junctions,
+                valid_plans=self._valid_plans,
+                settings=self._settings,
+                publisher=self._publisher,
+                sim_time=sim_time,
+            )
+
+    def _sample(self, junction_id: str, sim_time: float) -> dict:
+        """Collect, publish, and accumulate one raw record."""
+        record = collect_junction_sample(
+            conn=self._conn,
+            run_id=self._settings.run_id,
+            junction_id=junction_id,
+            lanes=self._junctions[junction_id]["incoming_lanes"],
+            lane_lengths=self._lane_lengths,
+            sim_time=sim_time,
+            seq=self.message_count,
+        )
+        self.message_count += 1
+        if self._publisher is not None and self._settings.topic_raw:
+            # Refresh produced_at at send time so end-to-end latency starts right before produce.
+            record["produced_at"] = int(time.time() * 1000)
+            self._publisher.publish(self._settings.topic_raw, junction_id, record)
+        self.stats[junction_id].add(record)
+        return record
+
+    def _log_progress(self, sim_time: float, records: list[dict]) -> None:
+        if self._log_interval <= 0 or int(sim_time) % self._log_interval != 0:
+            return
+        summary = " | ".join(
+            f"{r['junction_id']}: q={r['queue']} w={r['waiting']:.1f}s "
+            f"v={r['speed']:.1f}m/s occ={r['occupancy']:.1f}%"
+            for r in records
+        )
+        print(f"[{self._settings.run_id} t={sim_time:.0f}s] {summary}", flush=True)
+
+
+def prepare_output_dir(settings: RunSettings) -> None:
+    """Create results/<run_id>/ and warn when an earlier run already used it."""
+    if settings.output_dir.is_dir() and any(settings.output_dir.iterdir()):
+        print(
+            f"[warning] {settings.output_dir} already exists; re-using run_id={settings.run_id!r} "
+            "can mix rows in ClickHouse. Pass --run-tag (or SIM_RUN_TAG=auto) for a unique run_id.",
+            flush=True,
+        )
+    settings.output_dir.mkdir(parents=True, exist_ok=True)
+
+
+def finish_run(
+    settings: RunSettings,
+    loop: SimulationLoop,
+    publisher: KafkaJsonPublisher | None,
+    run_started: float,
+) -> None:
+    """Flush Kafka, print the run summary, and fail when any message was not delivered."""
+    kafka_summary = ""
+    if publisher is not None:
+        delivered, failed = publisher.close()
+        kafka_summary = (
+            f" commands_applied={loop.applied_commands}"
+            f" kafka_delivered={delivered} kafka_failed={failed}"
+        )
+    wall_elapsed = time.monotonic() - run_started
+    print(
+        f"Completed run_id={settings.run_id} steps={loop.step_count} messages={loop.message_count}"
+        f"{kafka_summary} wall={wall_elapsed:.2f}s outputs={settings.output_dir}",
+        flush=True,
+    )
+    for jid, stats in loop.stats.items():
+        print(f"  {jid}: {stats.summary()}", flush=True)
+    if publisher is not None and publisher.failed:
+        raise RuntimeError(f"{publisher.failed} Kafka message(s) failed delivery")
+
+
 def run_simulation(
     settings: RunSettings,
     network_cfg: dict,
@@ -507,138 +670,21 @@ def run_simulation(
     max_steps: int | None = None,
     gui: bool = False,
     log_interval: int = 300,
-) -> dict[str, dict[str, float]]:
+) -> dict[str, JunctionStats]:
     """Run SUMO via TraCI, apply signal commands in adaptive mode, and publish telemetry."""
-    if settings.output_dir.is_dir() and any(settings.output_dir.iterdir()):
-        print(
-            f"[warning] {settings.output_dir} already exists; re-using run_id={settings.run_id!r} "
-            "can mix rows in ClickHouse. Pass --run-tag (or SIM_RUN_TAG=auto) for a unique run_id.",
-            flush=True,
-        )
-    settings.output_dir.mkdir(parents=True, exist_ok=True)
-    junctions = network_cfg["junctions"]
-    cmd = build_sumo_command(settings, gui=gui)
-    target_wall_seconds = (
-        settings.step_length_seconds / settings.speed_factor
-        if settings.speed_factor > 0
-        else 0.0
-    )
-    sample_steps = max(1, round(settings.sample_interval_seconds / settings.step_length_seconds))
-
-    stats: dict[str, dict[str, float]] = {
-        jid: {
-            "samples": 0,
-            "queue_sum": 0.0,
-            "queue_max": 0.0,
-            "waiting_sum": 0.0,
-            "waiting_max": 0.0,
-            "speed_sum": 0.0,
-            "occupancy_sum": 0.0,
-            "occupancy_max": 0.0,
-        }
-        for jid in junctions
-    }
-
+    prepare_output_dir(settings)
     run_started = time.monotonic()
-    traci.start(cmd, label=settings.run_id)
+    traci.start(build_sumo_command(settings, gui=gui), label=settings.run_id)
     conn = traci.getConnection(settings.run_id)
-    seq = 0
-    step_count = 0
-    applied_commands = 0
+    loop = SimulationLoop(conn, settings, network_cfg["junctions"], publisher, command_consumer, log_interval)
     try:
-        valid_plans = initialize_signals(conn, junctions, settings, publisher)
-        lane_lengths = cache_lane_lengths(conn, junctions)
-
-        while conn.simulation.getTime() < settings.duration_seconds:
-            if max_steps is not None and step_count >= max_steps:
-                break
-            step_started = time.monotonic()
-            conn.simulationStep()
-            step_count += 1
-            sim_time = conn.simulation.getTime()
-
-            if settings.mode == "adaptive" and command_consumer is not None:
-                commands = command_consumer.poll_commands()
-                if commands:
-                    applied_commands += apply_signal_commands(
-                        conn=conn,
-                        commands=commands,
-                        junctions=junctions,
-                        valid_plans=valid_plans,
-                        settings=settings,
-                        publisher=publisher,
-                        sim_time=sim_time,
-                    )
-
-            if step_count % sample_steps == 0:
-                latest_records: list[dict] = []
-                for jid, j_cfg in junctions.items():
-                    record = collect_junction_sample(
-                        conn=conn,
-                        run_id=settings.run_id,
-                        junction_id=jid,
-                        lanes=j_cfg["incoming_lanes"],
-                        lane_lengths=lane_lengths,
-                        sim_time=sim_time,
-                        seq=seq,
-                    )
-                    seq += 1
-                    if publisher is not None and settings.topic_raw:
-                        # Refresh produced_at at send time so end-to-end latency starts right before produce.
-                        record["produced_at"] = int(time.time() * 1000)
-                        publisher.publish(settings.topic_raw, jid, record)
-                    latest_records.append(record)
-                    s = stats[jid]
-                    s["samples"] += 1
-                    s["queue_sum"] += record["queue"]
-                    s["queue_max"] = max(s["queue_max"], record["queue"])
-                    s["waiting_sum"] += record["waiting"]
-                    s["waiting_max"] = max(s["waiting_max"], record["waiting"])
-                    s["speed_sum"] += record["speed"]
-                    s["occupancy_sum"] += record["occupancy"]
-                    s["occupancy_max"] = max(s["occupancy_max"], record["occupancy"])
-
-                if log_interval > 0 and int(sim_time) % log_interval == 0:
-                    summary = " | ".join(
-                        f"{r['junction_id']}: q={r['queue']} w={r['waiting']:.1f}s "
-                        f"v={r['speed']:.1f}m/s occ={r['occupancy']:.1f}%"
-                        for r in latest_records
-                    )
-                    print(f"[{settings.run_id} t={sim_time:.0f}s] {summary}", flush=True)
-
-            pace_step(step_started, target_wall_seconds)
+        loop.run(max_steps)
     finally:
         conn.close()
         if command_consumer is not None:
             command_consumer.close()
-
-    kafka_summary = ""
-    if publisher is not None:
-        delivered, failed = publisher.close()
-        kafka_summary = (
-            f" commands_applied={applied_commands}"
-            f" kafka_delivered={delivered} kafka_failed={failed}"
-        )
-
-    wall_elapsed = time.monotonic() - run_started
-    print(
-        f"Completed run_id={settings.run_id} steps={step_count} messages={seq}"
-        f"{kafka_summary} wall={wall_elapsed:.2f}s outputs={settings.output_dir}",
-        flush=True,
-    )
-    for jid, s in stats.items():
-        n = s["samples"] or 1
-        print(
-            f"  {jid}: samples={int(s['samples'])} "
-            f"avg_queue={s['queue_sum'] / n:.3f} (max={int(s['queue_max'])}) "
-            f"avg_waiting={s['waiting_sum'] / n:.3f}s (max={s['waiting_max']:.1f}s) "
-            f"avg_speed={s['speed_sum'] / n:.3f}m/s "
-            f"avg_occ={s['occupancy_sum'] / n:.3f}% (max={s['occupancy_max']:.2f}%)",
-            flush=True,
-        )
-    if publisher is not None and publisher.failed:
-        raise RuntimeError(f"{publisher.failed} Kafka message(s) failed delivery")
-    return stats
+    finish_run(settings, loop, publisher, run_started)
+    return loop.stats
 
 
 def parse_args() -> argparse.Namespace:
