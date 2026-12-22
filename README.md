@@ -248,7 +248,7 @@ doğrulanır (`--require-hashes`).
 ├── decision/              Eşik tabanlı karar servisi
 ├── infra/clickhouse/      ClickHouse şeması ve salt okunur Grafana kullanıcısı
 ├── dashboards/            Grafana dashboard'u ve otomatik kurulum dosyaları
-├── analysis/              Sistem metrikleri sorgusu ve sonuç analizi (compare.py)
+├── analysis/              Sistem metrikleri sorgusu ve sonuç analizi (compare.py, comparison/)
 ├── scripts/               Rotaları üreten ve ölçen yardımcı betikler
 ├── docs/                  Mesaj sözleşmesi, rapor bölümleri, tablolar ve grafikler
 └── results/               Koşu çıktıları (git dışı, koşu sırasında oluşur)
