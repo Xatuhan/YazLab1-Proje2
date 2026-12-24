@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import signal
 import time
+from typing import ClassVar
 
 import yaml
 
@@ -19,6 +20,55 @@ ENV_FILE = ROOT / ".env"
 NETWORK_CONFIG = ROOT / "config" / "network.yaml"
 SIMULATION_CONFIG = ROOT / "config" / "simulation.yaml"
 THRESHOLDS_CONFIG = ROOT / "config" / "thresholds.yaml"
+
+
+@dataclass(frozen=True)
+class MetricsWindow:
+    """One traffic.metrics message: a junction's indicators for a single time window."""
+
+    REQUIRED: ClassVar[tuple[str, ...]] = (
+        "run_id", "junction_id", "window_start", "window_end", "avg_queue", "avg_waiting",
+    )
+
+    run_id: str
+    junction_id: str
+    start: float
+    end: float
+    avg_queue: float
+    avg_waiting: float
+    avg_speed: float | None
+    avg_occupancy: float | None
+    record_count: int | None
+    min_produced_at: int | None
+
+    @classmethod
+    def from_payload(cls, payload: dict) -> MetricsWindow:
+        def optional(name: str, convert):
+            value = payload.get(name)
+            return None if value is None else convert(value)
+
+        return cls(
+            run_id=str(payload["run_id"]),
+            junction_id=str(payload["junction_id"]),
+            start=float(payload["window_start"]),
+            end=float(payload["window_end"]),
+            avg_queue=float(payload["avg_queue"]),
+            avg_waiting=float(payload["avg_waiting"]),
+            avg_speed=optional("avg_speed", float),
+            avg_occupancy=optional("avg_occupancy", float),
+            record_count=optional("record_count", int),
+            min_produced_at=optional("min_produced_at", int),
+        )
+
+    @property
+    def key(self) -> tuple[float, float]:
+        return round(self.start, 3), round(self.end, 3)
+
+    def __str__(self) -> str:
+        return (
+            f"run_id={self.run_id} junction={self.junction_id} "
+            f"window=[{self.start:.0f},{self.end:.0f})"
+        )
 
 
 @dataclass
@@ -32,6 +82,33 @@ class JunctionState:
     last_level: str = "low"
     last_window_end: float | None = None
     seen_windows: set[tuple[float, float]] = field(default_factory=set)
+
+    def is_out_of_order(self, window: MetricsWindow) -> bool:
+        return self.last_window_end is not None and window.end <= self.last_window_end + 1e-6
+
+    def accept(self, window: MetricsWindow, level: str) -> None:
+        """Register a new window; a gap since the previous one breaks both streaks."""
+        if self.last_window_end is not None and abs(window.start - self.last_window_end) > 1e-6:
+            self._reset_streaks()
+        self.seen_windows.add(window.key)
+        self.last_window_end = window.end
+        self.last_level = level
+
+    def update_streaks(self, level: str, recovered: bool) -> None:
+        self.high_streak = self.high_streak + 1 if level == "high" else 0
+        self.recovery_streak = self.recovery_streak + 1 if level != "high" and recovered else 0
+
+    def in_cooldown(self, sim_time: float, min_interval_s: float) -> bool:
+        return self.last_change_sim_time is not None and sim_time - self.last_change_sim_time < min_interval_s
+
+    def change_plan(self, plan_id: str, sim_time: float) -> None:
+        self.active_plan = plan_id
+        self.last_change_sim_time = sim_time
+        self._reset_streaks()
+
+    def _reset_streaks(self) -> None:
+        self.high_streak = 0
+        self.recovery_streak = 0
 
 
 class CommandKafkaPublisher:
@@ -217,125 +294,108 @@ class DecisionEngine:
 
     def evaluate(self, payload: dict) -> tuple[str | None, dict | None]:
         """Validate a metrics message, classify density, update state, and optionally emit a command."""
-        required = ("run_id", "junction_id", "window_start", "window_end", "avg_queue", "avg_waiting")
-        if any(payload.get(field) is None for field in required):
-            print(f"[decision] ignoring incomplete metrics message: {payload}", flush=True)
+        window = self._parse_window(payload)
+        if window is None or self._is_partial(window):
+            return None, None
+        state = self._get_state(window.run_id, window.junction_id)
+        if self._is_repeated(window, state):
             return None, None
 
-        run_id = str(payload["run_id"])
+        level = classify_density(avg_queue=window.avg_queue, avg_waiting=window.avg_waiting, levels_cfg=self._levels)
+        state.accept(window, level)
+        command = None
+        if extract_run_mode(window.run_id, self._mode_override) in self._enabled_modes:
+            command = self._decide(window, state, level)
+        self._log_result(window, state, level, command)
+        return level, command
+
+    def _parse_window(self, payload: dict) -> MetricsWindow | None:
+        """Return the window, or None for incomplete, unknown-junction, or invalid-bounds messages."""
+        if any(payload.get(name) is None for name in MetricsWindow.REQUIRED):
+            print(f"[decision] ignoring incomplete metrics message: {payload}", flush=True)
+            return None
         junction_id = str(payload["junction_id"])
         if self._known_junctions and junction_id not in self._known_junctions:
             print(f"[decision] ignoring unknown junction_id={junction_id!r}", flush=True)
-            return None, None
-
-        window_start = float(payload["window_start"])
-        window_end = float(payload["window_end"])
-        if window_end <= window_start:
+            return None
+        window = MetricsWindow.from_payload(payload)
+        if window.end <= window.start:
             print(
-                f"[decision] ignoring invalid window bounds [{window_start},{window_end}) "
-                f"for run_id={run_id} junction={junction_id}",
+                f"[decision] ignoring invalid window bounds [{window.start},{window.end}) "
+                f"for run_id={window.run_id} junction={window.junction_id}",
                 flush=True,
             )
-            return None, None
+            return None
+        return window
 
-        avg_queue = float(payload["avg_queue"])
-        avg_waiting = float(payload["avg_waiting"])
-        avg_speed = payload.get("avg_speed")
-        avg_occ = payload.get("avg_occupancy")
-        min_produced_at = payload.get("min_produced_at")
-        record_count = payload.get("record_count")
+    def _is_partial(self, window: MetricsWindow) -> bool:
+        """True when the window holds too few raw records to be representative."""
+        if window.record_count is None or self._min_record_fraction <= 0 or self._sample_interval_s <= 0:
+            return False
+        expected_records = (window.end - window.start) / self._sample_interval_s
+        min_records = max(1, math.ceil(expected_records * self._min_record_fraction))
+        if window.record_count >= min_records:
+            return False
+        print(
+            f"[decision] {window} record_count={window.record_count} < min_records={min_records} "
+            "-> SKIP partial window",
+            flush=True,
+        )
+        return True
 
-        if record_count is not None and self._min_record_fraction > 0 and self._sample_interval_s > 0:
-            window_duration = window_end - window_start
-            expected_records = window_duration / self._sample_interval_s if window_duration > 0 else 0.0
-            min_records = max(1, math.ceil(expected_records * self._min_record_fraction))
-            if int(record_count) < min_records:
-                print(
-                    f"[decision] run_id={run_id} junction={junction_id} "
-                    f"window=[{window_start:.0f},{window_end:.0f}) "
-                    f"record_count={int(record_count)} < min_records={min_records} -> SKIP partial window",
-                    flush=True,
-                )
-                return None, None
-
-        state = self._get_state(run_id, junction_id)
-        window_key = (round(window_start, 3), round(window_end, 3))
-        if window_key in state.seen_windows:
+    @staticmethod
+    def _is_repeated(window: MetricsWindow, state: JunctionState) -> bool:
+        """True for a window that was already evaluated or that arrives after a newer one."""
+        if window.key in state.seen_windows:
+            print(f"[decision] {window} -> SKIP duplicate window", flush=True)
+            return True
+        if state.is_out_of_order(window):
             print(
-                f"[decision] run_id={run_id} junction={junction_id} "
-                f"window=[{window_start:.0f},{window_end:.0f}) -> SKIP duplicate window",
-                flush=True,
-            )
-            return None, None
-        if state.last_window_end is not None and window_end <= state.last_window_end + 1e-6:
-            print(
-                f"[decision] run_id={run_id} junction={junction_id} "
-                f"window=[{window_start:.0f},{window_end:.0f}) <= last_window_end={state.last_window_end:.0f} "
+                f"[decision] {window} <= last_window_end={state.last_window_end:.0f} "
                 "-> SKIP out-of-order window",
                 flush=True,
             )
-            return None, None
-        if state.last_window_end is not None and abs(window_start - state.last_window_end) > 1e-6:
-            state.high_streak = 0
-            state.recovery_streak = 0
+            return True
+        return False
 
-        state.seen_windows.add(window_key)
-        state.last_window_end = window_end
-        level = classify_density(avg_queue=avg_queue, avg_waiting=avg_waiting, levels_cfg=self._levels)
-        state.last_level = level
+    def _decide(self, window: MetricsWindow, state: JunctionState, level: str) -> dict | None:
+        """Apply the consecutive-window, hysteresis, and cooldown rules; return a command on a plan change."""
+        recovered = window.avg_queue <= self._recovery_queue and window.avg_waiting <= self._recovery_waiting
+        state.update_streaks(level, recovered)
+        if window.min_produced_at is None or state.in_cooldown(window.end, self._min_interval_s):
+            return None
+        target_plan = self._select_target_plan(window, state)
+        if target_plan == state.active_plan:
+            return None
+        state.change_plan(target_plan, window.end)
+        return {
+            "run_id": window.run_id,
+            "junction_id": window.junction_id,
+            "plan_id": target_plan,
+            "level": level,
+            "decided_at": int(time.time() * 1000),
+            "source_produced_at": window.min_produced_at,
+        }
 
-        mode = extract_run_mode(run_id, self._mode_override)
-        command: dict | None = None
-        if mode in self._enabled_modes:
-            in_cooldown = (
-                state.last_change_sim_time is not None
-                and (window_end - state.last_change_sim_time) < self._min_interval_s
-            )
-            if level == "high":
-                state.high_streak += 1
-                state.recovery_streak = 0
-            else:
-                state.high_streak = 0
-                if avg_queue <= self._recovery_queue and avg_waiting <= self._recovery_waiting:
-                    state.recovery_streak += 1
-                else:
-                    state.recovery_streak = 0
+    def _select_target_plan(self, window: MetricsWindow, state: JunctionState) -> str:
+        """Plan the junction should run now; the active plan when no rule fires."""
+        if state.active_plan == self._default_plan:
+            if state.high_streak >= self._consecutive_high:
+                return self._select_high_plan(window.run_id, window.avg_queue)
+        elif state.recovery_streak >= self._consecutive_recovery:
+            return self._default_plan
+        return state.active_plan
 
-            target_plan: str | None = None
-            if not in_cooldown and min_produced_at is not None:
-                if state.active_plan == self._default_plan and state.high_streak >= self._consecutive_high:
-                    target_plan = self._select_high_plan(run_id, avg_queue)
-                elif (
-                    state.active_plan != self._default_plan
-                    and state.recovery_streak >= self._consecutive_recovery
-                ):
-                    target_plan = self._default_plan
-
-            if target_plan and target_plan != state.active_plan:
-                state.active_plan = target_plan
-                state.last_change_sim_time = window_end
-                state.high_streak = 0
-                state.recovery_streak = 0
-                command = {
-                    "run_id": run_id,
-                    "junction_id": junction_id,
-                    "plan_id": target_plan,
-                    "level": level,
-                    "decided_at": int(time.time() * 1000),
-                    "source_produced_at": int(min_produced_at),
-                }
-
-        speed_str = f" avg_speed={float(avg_speed):.2f}m/s" if avg_speed is not None else ""
-        occ_str = f" avg_occ={float(avg_occ):.2f}%" if avg_occ is not None else ""
+    @staticmethod
+    def _log_result(window: MetricsWindow, state: JunctionState, level: str, command: dict | None) -> None:
+        speed_str = f" avg_speed={window.avg_speed:.2f}m/s" if window.avg_speed is not None else ""
+        occ_str = f" avg_occ={window.avg_occupancy:.2f}%" if window.avg_occupancy is not None else ""
         cmd_str = f" -> COMMAND plan={command['plan_id']}" if command else f" (plan={state.active_plan})"
         print(
-            f"[decision] run_id={run_id} junction={junction_id} "
-            f"window=[{window_start:.0f},{window_end:.0f}) "
-            f"avg_queue={avg_queue:.2f} avg_waiting={avg_waiting:.2f}s{speed_str}{occ_str} "
-            f"level={level}{cmd_str}",
+            f"[decision] {window} avg_queue={window.avg_queue:.2f} "
+            f"avg_waiting={window.avg_waiting:.2f}s{speed_str}{occ_str} level={level}{cmd_str}",
             flush=True,
         )
-        return level, command
 
 
 def run_input_file(
