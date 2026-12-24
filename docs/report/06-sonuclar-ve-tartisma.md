@@ -170,6 +170,13 @@ pencere kayması plan değişikliğini yaklaşık altı dakika erteleyebilir.
 ## 6.6 Sınırlar
 
 - Üç tohum; farklar aralıklarla birlikte verildi, anlamlılık testi yapılmadı.
+- Eşikler ve plan seçim kuralı, sonuçların ölçüldüğü tohumlarla (`1`–`3`) ayarlandı (bkz. 3. bölüm,
+  `docs/threshold-tuning.md`). Ayarda kullanılmamış tohumlarla ayrıca denenmedi; başka tohumlarda
+  iyileşme daha küçük olabilir.
+- Karşılaştırmanın referansı olan sabit plan (`normal`), ana yön ile yan yöne eşit yeşil verir (K1'de
+  `33`/`33`, K2 ve K3'te `39`/`39` sn). Talebe göre ayarlanmış bir sabit planla karşılaştırma
+  yapılmadı; böyle bir plana göre fark daha küçük olabilir.
+- `~15` kayıt/sn, sistemin kapasitesi değil simülasyonun ürettiği hızdır; daha yüksek yük denenmedi.
 - Tek düğümlü Kafka, topic başına tek bölüm: yerel kurulum içindir; yatay ölçekleme denenmedi.
 - Hız katsayısı `5`: 18 koşu gerçek zamanda (katsayı `1`) ~`9` saat sürerdi, katsayı `5` ile her
   koşu ~`6` dakika, matris ~`2` saat sürdü. Gerçek zamanda pencere bekleme süresi ve dolayısıyla
