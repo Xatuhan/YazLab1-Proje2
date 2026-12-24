@@ -12,12 +12,10 @@ zamanlı kontrol ile eşik tabanlı adaptif kontrolü aynı trafik talebi altın
 Makine öğrenmesi kullanılmaz; karar yalnızca ölçülebilir göstergeler ve açık eşik kurallarıyla
 verilir. Bütün servisler tek bir `docker compose up -d` komutuyla açılır.
 
-<!-- EKRAN GÖRÜNTÜSÜ 1: docs/images/grafana-genel.png
-     Grafana "Adaptif trafik sinyali" dashboard'unun tamamı, bir S2 adaptif koşusu sırasında,
-     plan değişiminden sonra (simülasyon ~950. sn). Üstte üç kavşağın kuyruk/bekleme kutuları ve
-     "Kavşak başına geçerli plan" tablosu görünsün.
 ![Grafana dashboard'u, S2 adaptif koşusu](docs/images/grafana-genel.png)
--->
+
+*S2 adaptif koşusunun 1020. simülasyon saniyesi: ana yoldaki yoğunluk algılanmış, üç kavşak da
+`anayol` planına geçmiş.*
 
 ## İçindekiler
 
@@ -51,13 +49,18 @@ yüzde, adaptif modun sabit moda göre değişimidir.
 | S2 (ana yol yoğun) | Ortalama bekleme (sn) | 103,41 | 76,74 | −%25,8 |
 | S2 | Ortalama kuyruk (araç) | 22,28 | 18,22 | −%18,2 |
 | S2 | Geçen araç (araç/sa) | 553,3 | 689,3 | +%24,6 |
+| S2 | Ortalama yolculuk (sn) | 300,31 | 300,00 | −%0,1 |
+| S2 | Ortalama hız (m/sn) | 7,44 | 6,90 | −%7,3 |
 | S3 (yan yol yoğun) | Ortalama bekleme (sn) | 85,97 | 64,15 | −%25,4 |
 | S3 | Ortalama kuyruk (araç) | 15,84 | 12,61 | −%20,4 |
 | S3 | Ortalama yolculuk (sn) | 178,40 | 156,83 | −%12,1 |
 
 - **S1'de** adaptif kontrol hiç devreye girmez. Bu, kuralın amacına uygundur: normal trafikteki tek
   pencerelik kısa yoğunlaşmalar plan değiştirmez.
-- **S2'de** üç tohumun hepsinde adaptif mod daha iyidir; tohumların aralıkları örtüşmez.
+- **S2'de** bekleme, kuyruk ve geçen araç üç tohumun hepsinde adaptif modda daha iyidir; tohumların
+  aralıkları örtüşmez. Yolculuk süresi değişmemiş, hız düşmüş görünür, çünkü bu ortalamalara yalnızca
+  yolculuğunu bitiren araçlar girer ve adaptif modda çok daha fazla araç bitirir. İki modda da bitiren
+  aynı araçlarda yolculuk 300,5 sn'den 224,2 sn'ye iner (−%25,4).
 - **S3'te** iyileşme iki tohumdan gelir; üçüncü tohumda plan ancak koşunun sonuna doğru değiştiği
   için etki yoktur. Ayrıntı ve tartışma: [docs/report/06-sonuclar-ve-tartisma.md](docs/report/06-sonuclar-ve-tartisma.md).
 
@@ -92,14 +95,13 @@ arka arkayadır; birinde biriken kuyruk bir sonrakinin girişini doğrudan etkil
 - Yol geometrisi OpenStreetMap'ten alındı ve SUMO 1.29 araçlarıyla (OSM Web Wizard, `netconvert`)
   SUMO ağına çevrildi: `simulation/pendik_osm/osm_project.net.xml.gz` (111 düğüm, 255 yönlü kenar).
 - Kodda SUMO kimliği yoktur. `K1`, `K2`, `K3` adlarının SUMO'daki sinyal ve şerit kimlikleriyle
-  eşleşmesi [config/network.yaml](config/network.yaml) dosyasındadır. Başka bir ağa geçmek için
-  kodu değil bu dosyayı değiştirmek yeter.
+  eşleşmesi [config/network.yaml](config/network.yaml) dosyasındadır. Başka bir ağa geçerken
+  servislerin kodu değişmez; bu eşlemenin yanında sinyal planları, rotalar, SUMO ayar dosyaları ve
+  eşikler yeni ağa göre yeniden hazırlanır.
 
-<!-- EKRAN GÖRÜNTÜSÜ 2: docs/images/sumo-ag.png
-     SUMO-GUI'de Sahil Bulvarı koridoru; K1, K2, K3 kavşakları görünsün (gerekirse üzerine K1/K2/K3
-     etiketi eklenebilir). Yerel SUMO kurulumu gerekir: simulation/pendik_osm/run.bat.
 ![SUMO-GUI'de K1, K2 ve K3 kavşakları](docs/images/sumo-ag.png)
--->
+
+*Sahil Bulvarı koridorunun SUMO-GUI görüntüsü. K1, K2 ve K3 etiketleri sonradan eklendi.*
 
 ## Senaryolar
 
@@ -312,6 +314,7 @@ Günlükte `traffic-metrics akışı başladı: traffic.raw -> traffic.metrics` 
 
 Tarayıcıda `http://localhost:3000` adresine gidin. `.env`'deki `GRAFANA_ADMIN_USER` ve
 `GRAFANA_ADMIN_PASSWORD` ile giriş yapın, **Dashboards > Adaptif trafik sinyali** panosunu açın.
+İlk açılışta Grafana ClickHouse eklentisini kurarken sayfa birkaç dakika yanıt vermeyebilir.
 Koşu başlatılana kadar panolar boştur; bir deney çalıştırmak için sonraki bölüme geçin.
 
 ### Durdurmak
@@ -398,17 +401,15 @@ Pano 5 sn'de bir yenilenir.
 - Zaman ekseni gerçek saattir. Eski bir koşuya bakarken sağ üstteki zaman aralığını o koşunun
   saatine göre genişletin.
 
-<!-- EKRAN GÖRÜNTÜSÜ 3: docs/images/grafana-plan-degisimi.png
-     "Kontrol değişiklikleri" bölümü (Sinyal planı değişimleri şeritleri) ve "Seçili sinyal planı"
-     tablosu; S2 adaptif koşusu bittikten sonra, üç kavşağın da normal → anayol geçişi görünsün.
 ![Plan değişimlerinin zaman çizelgesi](docs/images/grafana-plan-degisimi.png)
--->
 
-<!-- EKRAN GÖRÜNTÜSÜ 4: docs/images/grafana-gecikme.png
-     "Gecikme" bölümü: Gecikme özeti kutusu, uçtan uca gecikme ve işleme gecikmesi grafikleri,
-     aynı S2 adaptif koşusu için.
+*S2 adaptif koşusunun sonu: K1 ve K3 793., K2 913. simülasyon saniyesinde `normal` planından `anayol` planına
+geçti.*
+
 ![Uçtan uca ve işleme gecikmesi](docs/images/grafana-gecikme.png)
--->
+
+*Aynı koşunun gecikmeleri. İşleme gecikmesi grafiğinin sonundaki sıçrama, yeni kayıt gelmediği için
+süre aşımıyla kapanan son iki penceredir.*
 
 ## Sonuç analizi
 
