@@ -1,7 +1,6 @@
 # Ortak Sözleşme: Kafka Mesajları
 
-> **Durum: ÖNERİ.** A ve B onaylayınca "Onaylandı" olarak değişir. Onaydan sonra bu dosya yalnızca
-> iki tarafın onayıyla değişir.
+> **Durum: Onaylandı (22 Aralık).** Bu dosya yalnızca iki tarafın onayıyla değişir.
 
 A'nın kodu (simülasyon, üretici, karar servisi, koşucu) ile B'nin kodu (Spark, ClickHouse, Grafana)
 birbirini doğrudan çağırmaz; yalnızca aşağıdaki dört Kafka topic'i üzerinden konuşur. Bu dosya topic
@@ -35,7 +34,7 @@ SUMO'ya iletir. Spark karar vermez; yalnızca gösterge hesaplar (PDF madde 4).
 
 | Alan | Tip | Açıklama |
 |---|---|---|
-| `run_id` | string | Koşu kimliği: `senaryo_mod_tohum`, ör. `s2_adaptive_1`. Mod: `fixed` ya da `adaptive` |
+| `run_id` | string | Koşu kimliği: `senaryo_mod_tohum[_etiket]`, en çok 64 karakter; ör. `s2_adaptive_1`, `s2_adaptive_1_b18`. Mod: `fixed` ya da `adaptive`. Etiket isteğe bağlıdır; harf, rakam ve `_ . : -` içerebilir |
 | `junction_id` | string | Mantıksal kavşak adı: `K1`, `K2`, `K3`. SUMO kimliğiyle eşleşmesi `config/network.yaml` dosyasında |
 
 ## 1. `traffic.raw`
@@ -139,13 +138,13 @@ ClickHouse'a varış anı − `min_produced_at` olarak hesaplanır.
 
 ## Onay listesi
 
-| # | Madde | Öneri | A |
+| # | Madde | Karar | A |
 |---|---|---|---|
-| 1 | Topic adları | `traffic.raw`, `traffic.metrics`, `signal.commands`, `signal.events` | |
+| 1 | Topic adları | `traffic.raw`, `traffic.metrics`, `signal.commands`, `signal.events` | Evet (22 Aralık) |
 | 2 | `junction_id` | Mantıksal ad `K1`–`K3`; eşleşme `config/network.yaml` | Evet (6 Aralık; dosya `feature/a-simulation` dalında) |
-| 3 | `run_id` | `senaryo_mod_tohum`, ör. `s2_adaptive_1` | |
-| 4 | `seq` | Koşu başına tek sayaç, 0'dan artar | |
+| 3 | `run_id` | `senaryo_mod_tohum[_etiket]`, en çok 64 karakter; ör. `s2_adaptive_1` | Evet (22 Aralık) |
+| 4 | `seq` | Koşu başına tek sayaç, 0'dan artar | Evet (22 Aralık) |
 | 5 | Birimler | `queue` adet, `speed` m/s, `waiting` toplam saniye, `occupancy` yüzde 0–100 | Evet (6 Aralık; `occupancy` TraCI'de 0–1 ölçüldü, üretici yüzdeye çevirir) |
-| 6 | Pencere zamanı | `window_start` / `window_end` simülasyon saniyesi (ms kuralının istisnası) | |
-| 7 | `level` | `low`, `medium`, `high` | |
-| 8 | Başlangıç olayı | `end_to_end_ms` = `null` | |
+| 6 | Pencere zamanı | `window_start` / `window_end` simülasyon saniyesi (ms kuralının istisnası) | Evet (22 Aralık) |
+| 7 | `level` | `low`, `medium`, `high` | Evet (22 Aralık) |
+| 8 | Başlangıç olayı | `end_to_end_ms` = `null` | Evet (22 Aralık) |
