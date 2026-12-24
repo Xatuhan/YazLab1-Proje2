@@ -56,4 +56,3 @@ junctions:
     notes:
       - "K3 sinyal grubu iki SUMO düğümünü birleştiriyor; tls_id ikisi için ortaktır."
       - "227709810#3 iki sinyal düğümü arasındaki 0.20 m bağlantı; kuyruk sayımında iç bağlantı olarak dışarıda bırakıldı."
-      - "Kuzey/güney kol yönleri ve K3 servis erişimi SUMO GUI'de ayrıca görsel kontrol edilmeli."
